@@ -35,3 +35,6 @@ image = { version = "0.25", default-features = false, features = [
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v5"] }
+
+[dev-dependencies]
+tempfile = "3.8"
