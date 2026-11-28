@@ -1,8 +1,7 @@
 [package]
-name = "One1mage"
+name = "one1mage"
 version = "0.1.0"
 edition = "2024"
-autolib = false
 
 [dependencies]
 windows = { version = "0.58", features = [
