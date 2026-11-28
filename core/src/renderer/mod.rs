@@ -1,0 +1,111 @@
+//! Renderer module - Direct2D/Direct3D/DirectComposition rendering
+//!
+//! This module provides hardware-accelerated rendering using Direct2D 1.1,
+//! Direct3D 11, DXGI, and DirectComposition for smooth, high-performance
+//! image display with DPI awareness.
+
+pub mod composition;
+pub mod d2d;
+pub mod d3d;
+pub mod dxgi;
+
+use windows::Win32::Foundation::HWND;
+use windows::core::Result;
+
+/// Re-export the main renderer type
+pub use d2d::Direct2DRenderer;
+
+/// Constants for renderer
+pub const CLOSE_BUTTON_RADIUS_DIP: f32 = 50.0;
+pub const IMAGE_MARGIN_DIP: f32 = 80.0;
+
+/// Renderer configuration
+#[derive(Debug, Clone)]
+pub struct RendererConfig {
+    /// Enable DirectComposition for independent visual tree
+    pub use_composition: bool,
+    /// Preferred D3D feature level
+    pub feature_level: D3DFeatureLevel,
+    /// Swap chain buffer count
+    pub buffer_count: u32,
+}
+
+impl Default for RendererConfig {
+    fn default() -> Self {
+        Self {
+            use_composition: true,
+            feature_level: D3DFeatureLevel::Level11_0,
+            buffer_count: 2,
+        }
+    }
+}
+
+/// D3D feature level preference
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum D3DFeatureLevel {
+    Level11_0,
+    Level10_1,
+    Level10_0,
+}
+
+impl D3DFeatureLevel {
+    pub fn to_raw(self) -> windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL {
+        match self {
+            D3DFeatureLevel::Level11_0 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0,
+            D3DFeatureLevel::Level10_1 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_1,
+            D3DFeatureLevel::Level10_0 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_0,
+        }
+    }
+}
+
+/// High-level renderer trait for different backends
+pub trait Renderer {
+    /// Resize the render target
+    fn resize(&mut self, width: u32, height: u32, dpi: u32) -> Result<()>;
+    
+    /// Render a frame
+    fn render(&self) -> Result<()>;
+    
+    /// Get current size
+    fn size(&self) -> (u32, u32);
+    
+    /// Get current DPI
+    fn dpi(&self) -> u32;
+}
+
+/// Factory for creating renderers with fallback support
+pub struct RendererFactory;
+
+impl RendererFactory {
+    /// Try to create a Direct2D renderer, returns None if DirectX unavailable
+    pub fn try_create_direct2d(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        image: image::RgbaImage,
+    ) -> Result<Direct2DRenderer> {
+        Direct2DRenderer::new(hwnd, width, height, dpi, image)
+    }
+    
+    /// Create a renderer with automatic fallback
+    /// Tries Direct2D first, falls back to GDI if unavailable
+    pub fn create_with_fallback(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        image: image::RgbaImage,
+    ) -> Result<Box<dyn Renderer>> {
+        // Try Direct2D first
+        if let Ok(renderer) = Self::try_create_direct2d(hwnd, width, height, dpi, image) {
+            return Ok(Box::new(renderer));
+        }
+        
+        // Fallback to GDI renderer (to be implemented)
+        Err(windows::core::Error::new(
+            windows::core::HRESULT(0x80004005u32 as i32),
+            "No renderer available",
+        ))
+    }
+}

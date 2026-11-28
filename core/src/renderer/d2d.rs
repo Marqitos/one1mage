@@ -1,3 +1,8 @@
+//! Direct2D 1.1 renderer implementation
+//!
+//! Provides hardware-accelerated 2D rendering using Direct2D 1.1 with
+//! Direct3D 11 interop and DirectComposition for independent visual tree.
+
 use std::mem::ManuallyDrop;
 use windows::{
     Win32::{
@@ -41,10 +46,10 @@ use windows::{
     core::Interface,
 };
 
-pub(crate) const CLOSE_BUTTON_RADIUS_DIP: f32 = 50.0;
-pub(crate) const IMAGE_MARGIN_DIP: f32 = 80.0;
+use super::{CLOSE_BUTTON_RADIUS_DIP, IMAGE_MARGIN_DIP};
 
-pub(crate) struct Direct2DRenderer {
+/// Direct2D renderer with DirectComposition integration
+pub struct Direct2DRenderer {
     _d3d_device: ID3D11Device,
     _d3d_context: ID3D11DeviceContext,
     _d2d_device: ID2D1Device,
@@ -65,7 +70,8 @@ pub(crate) struct Direct2DRenderer {
 }
 
 impl Direct2DRenderer {
-    pub(crate) fn new(
+    /// Create a new Direct2D renderer for the given window
+    pub fn new(
         hwnd: HWND,
         width: u32,
         height: u32,
@@ -210,7 +216,8 @@ impl Direct2DRenderer {
         })
     }
 
-    pub(crate) fn resize(
+    /// Resize the renderer's swap chain and target bitmap
+    pub fn resize(
         &mut self,
         width: u32,
         height: u32,
@@ -251,7 +258,8 @@ impl Direct2DRenderer {
         self.render(close_button_hovered)
     }
 
-    pub(crate) fn render(&self, close_button_hovered: bool) -> windows::core::Result<()> {
+    /// Render a frame
+    pub fn render(&self, close_button_hovered: bool) -> windows::core::Result<()> {
         let scale = 96.0 / self.dpi.max(1) as f32;
         let width_dip = self.width as f32 * scale;
         let background_color = if close_button_hovered {
@@ -306,8 +314,39 @@ impl Direct2DRenderer {
 
         Ok(())
     }
+
+    /// Get current size in pixels
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Get current DPI
+    pub fn dpi(&self) -> u32 {
+        self.dpi
+    }
 }
 
+    impl super::Renderer for Direct2DRenderer {
+        fn resize(&mut self, width: u32, height: u32, dpi: u32) -> windows::core::Result<()> {
+            // Default to not hovered for trait implementation
+            self.resize(width, height, dpi, false)
+        }
+    
+        fn render(&self) -> windows::core::Result<()> {
+            // Default to not hovered for trait implementation
+            self.render(false)
+        }
+    
+        fn size(&self) -> (u32, u32) {
+            self.size()
+        }
+    
+        fn dpi(&self) -> u32 {
+            self.dpi()
+        }
+    }
+
+/// Create a target bitmap from the swap chain
 fn create_target_bitmap(
     context: &ID2D1DeviceContext,
     swap_chain: &IDXGISwapChain1,
@@ -327,6 +366,7 @@ fn create_target_bitmap(
     unsafe { context.CreateBitmapFromDxgiSurface(&surface, Some(&properties)) }
 }
 
+/// Convert RGBA pixels to premultiplied BGRA for Direct2D
 fn premultiplied_bgra_pixels(rgba: &[u8]) -> Vec<u8> {
     let mut bgra = Vec::with_capacity(rgba.len());
     for &[red, green, blue, alpha] in rgba.as_chunks::<4>().0 {
@@ -342,6 +382,7 @@ fn premultiplied_bgra_pixels(rgba: &[u8]) -> Vec<u8> {
     bgra
 }
 
+/// Calculate the destination rectangle for the image (centered, scaled to fit with margins)
 fn image_destination_rect(
     window_width_dip: f32,
     window_height_dip: f32,
@@ -373,6 +414,7 @@ fn image_destination_rect(
     })
 }
 
+/// Draw the close button (quarter circle with X)
 fn draw_close_button(
     context: &ID2D1DeviceContext,
     background_brush: &ID2D1SolidColorBrush,
