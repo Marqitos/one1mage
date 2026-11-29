@@ -11,7 +11,7 @@ pub mod image_service;
 
 use crate::app::config::AppStoragePaths;
 use crate::app::image_service::ImageService;
-use crate::database::ImageDatabase;
+use crate::database::{ImageDatabase, ImageInfo};
 use crate::files::{FileInfo, FolderListing};
 use std::path::Path;
 
@@ -23,66 +23,61 @@ pub fn run(image_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .map(std::path::PathBuf::from)
         .ok_or("no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)")?;
     
-    let storage_paths = AppStoragePaths::new(&local_app_data);
-    
-    // Ensure database directory exists
-    std::fs::create_dir_all(
-        storage_paths
-            .database_file()
-            .parent()
-            .ok_or("no se pudo determinar la carpeta de la base de datos")?,
-    )?;
-    
+    let storage_paths = AppStoragePaths::new(&local_app_data, true)
+        .expect("no se ha podido crear la carpeta de configuración");
+
     // Open database
     let database = ImageDatabase::open(&storage_paths.database_file())?;
     
     // Create image service
-    let image_service = ImageService::new(database, storage_paths);
+    let image_service = ImageService::new(database, storage_paths.clone());
     
     // Resolve image info
     let file = FileInfo::from_path(image_path)
         .map_err(|error| format!("no se pudo inspeccionar '{}': {error}", image_path.display()))?;
     
-    let info = image_service.resolve_image_info(image_path, file)?;
-    
-    // Get folder listing
-    let folder_images = FolderListing::from_file_info(&info.file)?;
-    
-    // Ensure thumbnail cache directory exists
-    let thumbnail_path = image_service.storage_paths().cache().thumbnail_path(&info.hash)?;
-    std::fs::create_dir_all(
-        thumbnail_path
-            .parent()
-            .ok_or("no se pudo determinar la carpeta de la miniatura")?,
-    )?;
-    
-    // Print info
-    print_image_info(&info, &folder_images, &thumbnail_path);
+    let info = image_service.resolve_image_info(file)?;
     
     // Show window
     crate::window::Window::show(image_path, crate::window::WindowConfig {
         title: info.file.name().to_string_lossy().to_string(),
         ..Default::default()
     })?;
+
+    // Get folder listing
+    let folder_images = FolderListing::from_file_info(&info.file)?;
+
+    // Ensure thumbnail cache directory exists
+    let thumbnail_path = storage_paths.cache()
+        .thumbnail_path(&info.hash)?;
+    std::fs::create_dir_all(
+        thumbnail_path
+            .parent()
+            .ok_or("no se pudo determinar la carpeta de la miniatura")?,
+    )?;
+
+    // Print info
+    print_image_info(&info, &folder_images, &storage_paths, &thumbnail_path);
     
     Ok(())
 }
 
 /// Print image information to console
 fn print_image_info(
-    info: &crate::app::image_service::ResolvedImageInfo,
+    info: &ImageInfo,
     folder_images: &FolderListing,
+    storage_paths: &AppStoragePaths,
     thumbnail_path: &Path,
 ) {
-    println!("Ruta: {:?}", info.file.folder().path().join(info.file.name()));
+    println!("Ruta: {:?}", info.file.path());
     println!("Carpeta: {:?}", info.file.folder());
     println!("Nombre del fichero: {:?}", info.file.name());
     println!("Tamaño: {} bytes", info.file.file_size());
     println!("SHA-256: {}", &info.hash);
     println!("Dimensiones: {}x{}", info.width, info.height);
     println!("Tipo MIME: {}", info.mime_type);
-    println!("Base de datos: {:?}", info.storage_paths.database_file());
-    println!("Caché: {:?}", info.storage_paths.cache().path());
+    println!("Base de datos: {:?}", storage_paths.database_file());
+    println!("Caché: {:?}", storage_paths.cache().path());
     println!("Ruta de miniatura: {:?}", thumbnail_path);
     println!("Archivos de la carpeta:");
     println!(
@@ -102,13 +97,13 @@ fn print_image_info(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::app::config::AppStoragePaths;
     use std::path::Path;
 
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
-        let paths = AppStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"));
+        let paths = AppStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"), false)
+            .unwrap();
 
         assert_eq!(
             paths.database_file(),

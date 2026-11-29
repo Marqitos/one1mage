@@ -2,7 +2,7 @@
 //!
 //! Manages per-user application data directories for database and cache.
 
-use crate::SHA256;
+use std::{fs, io};
 use std::path::{Path, PathBuf};
 
 /// Product folder name
@@ -22,7 +22,7 @@ impl Cache {
     }
     
     /// Get thumbnail path for a hash (uses sharding: first 2 chars / thumb / rest)
-    pub fn thumbnail_path(&self, hash: &crate::SHA256) -> std::io::Result<PathBuf> {
+    pub fn thumbnail_path(&self, hash: &crate::SHA256) -> io::Result<PathBuf> {
         Ok(self.0
             .join(hash.first())
             .join("thumb")
@@ -38,10 +38,14 @@ pub struct AppStoragePaths {
 
 impl AppStoragePaths {
     /// Create new storage paths from LOCALAPPDATA
-    pub fn new(local_app_data: &Path) -> Self {
-        Self {
-            app_data_dir: local_app_data.join(PART_PRODUCT_FOLDER),
+    pub fn new(local_app_data: &Path, create: bool) -> io::Result<Self> {
+        let app_data_dir = local_app_data.join(PART_PRODUCT_FOLDER);
+        if create {
+            fs::create_dir_all(&app_data_dir)?;
         }
+        Ok(Self {
+            app_data_dir,
+        })
     }
     
     /// Get database file path

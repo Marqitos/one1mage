@@ -7,7 +7,7 @@ use crate::window::AppWindow;
 use std::io;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::HWND,
         UI::WindowsAndMessaging::{
             DispatchMessageW, GetMessageW, MSG, PostQuitMessage, TranslateMessage,
         },

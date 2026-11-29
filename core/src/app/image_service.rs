@@ -6,7 +6,7 @@
 //! - Database caching (by path+size, then by hash)
 //! - MIME type validation
 
-use crate::database::ImageDatabase;
+use crate::database::{ImageDatabase, ImageInfo};
 use crate::app::config::AppStoragePaths;
 use crate::files::FileInfo;
 use crate::SHA256;
@@ -56,56 +56,54 @@ impl ImageService {
     /// 3. Read image, compute hash, store in database
     pub fn resolve_image_info(
         &self,
-        path: &Path,
         file: FileInfo,
-    ) -> Result<ResolvedImageInfo, Box<dyn std::error::Error>> {
+    ) -> Result<ImageInfo, Box<dyn std::error::Error>> {
         // Try path + size cache
         if let Some(image) = self.database.find_by_path(&file)? {
             validate_cached_mime(&file, &image.mime_type)?;
-            return Ok(ResolvedImageInfo {
+            return Ok(ImageInfo {
                 file,
                 hash: image.hash,
                 width: image.width,
                 height: image.height,
                 mime_type: image.mime_type,
-                storage_paths: self.storage_paths.clone(),
             });
         }
 
+        let path = file.path()
+            .to_path_buf();
         // Compute hash
-        let hash = SHA256::from_file(path)?;
+        let hash = SHA256::from_file(&path)?;
         
         // Try hash cache
         if let Some(image) = self.database.find_by_hash(&file, &hash)? {
             validate_cached_mime(&file, &image.mime_type)?;
             self.database.add_file_location(&image)?;
-            return Ok(ResolvedImageInfo {
+            return Ok(ImageInfo {
                 file,
                 hash,
                 width: image.width,
                 height: image.height,
                 mime_type: image.mime_type,
-                storage_paths: self.storage_paths.clone(),
             });
         }
 
         // Read image and store
-        let image = read_image_info(path, file.clone(), hash.clone())?;
+        let image = read_image_info(&path, file.clone(), hash.clone())?;
         self.database.store_image_file(&image)?;
         
-        Ok(ResolvedImageInfo {
+        Ok(ImageInfo {
             file,
             hash,
             width: image.width,
             height: image.height,
             mime_type: image.mime_type,
-            storage_paths: self.storage_paths.clone(),
         })
     }
 }
 
 /// Read image info from file (dimensions, MIME type)
-fn read_image_info(path: &Path, file: FileInfo, hash: SHA256) -> io::Result<crate::database::ImageFile> {
+fn read_image_info(path: &Path, file: FileInfo, hash: SHA256) -> io::Result<crate::database::ImageInfo> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     let actual_mime_type = match reader.format() {
         Some(image::ImageFormat::Jpeg) => "image/jpeg",
@@ -127,7 +125,7 @@ fn read_image_info(path: &Path, file: FileInfo, hash: SHA256) -> io::Result<crat
         .into_dimensions()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
 
-    Ok(crate::database::ImageFile {
+    Ok(crate::database::ImageInfo {
         file,
         hash,
         width,
@@ -155,7 +153,7 @@ mod tests {
     use crate::app::config::AppStoragePaths;
     use image::{DynamicImage, ImageFormat};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     static NEXT_TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -249,7 +247,7 @@ mod tests {
         let contents = b"changed but same-sized invalid image";
         let path = TemporaryFile::with_bytes("png", contents);
         let file = FileInfo::from_path(&path.0).unwrap();
-        let cached = crate::database::ImageFile {
+        let cached = crate::database::ImageInfo {
             file: file.clone(),
             hash: SHA256::new("c".repeat(64)).unwrap(),
             width: 7,
@@ -259,9 +257,9 @@ mod tests {
         let database_path = TemporaryDatabase::new();
         let database = ImageDatabase::open(&database_path.0).unwrap();
         database.store_image_file(&cached).unwrap();
-        let service = ImageService::new(database, AppStoragePaths::new(&std::env::temp_dir()));
+        let service = ImageService::new(database, AppStoragePaths::new(&std::env::temp_dir(), false).unwrap());
 
-        let resolved = service.resolve_image_info(&path.0, file).unwrap();
+        let resolved = service.resolve_image_info(file).unwrap();
 
         assert_eq!(resolved.hash, cached.hash);
         assert_eq!((resolved.width, resolved.height), (7, 9));
@@ -274,10 +272,10 @@ mod tests {
         let duplicate = TemporaryFile::with_bytes("png", &original_bytes);
         let database_path = TemporaryDatabase::new();
         let database = ImageDatabase::open(&database_path.0).unwrap();
-        let service = ImageService::new(database, AppStoragePaths::new(&std::env::temp_dir()));
+        let service = ImageService::new(database, AppStoragePaths::new(&std::env::temp_dir(), false).unwrap());
 
-        let original_info = service.resolve_image_info(&original.0, FileInfo::from_path(&original.0).unwrap()).unwrap();
-        let duplicate_info = service.resolve_image_info(&duplicate.0, FileInfo::from_path(&duplicate.0).unwrap()).unwrap();
+        let original_info = service.resolve_image_info(FileInfo::from_path(&original.0).unwrap()).unwrap();
+        let duplicate_info = service.resolve_image_info(FileInfo::from_path(&duplicate.0).unwrap()).unwrap();
 
         assert_eq!(duplicate_info.hash, original_info.hash);
         assert_eq!(duplicate_info.mime_type, original_info.mime_type);

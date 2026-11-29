@@ -4,12 +4,12 @@
 //! and AppWindow state management.
 
 use crate::renderer::d2d::Direct2DRenderer;
-use crate::window::{dpi, hit_test, cursor};
-use std::{ffi::c_void, io, path::Path};
+use crate::window::{hit_test, cursor};
+use std::ffi::c_void;
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::WM_MOUSELEAVE,
@@ -17,12 +17,10 @@ use windows::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-                DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-                HCURSOR, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
-                HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_HAND, IsZoomed, LoadCursorW,
-                MSG, PostMessageW, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED,
+                GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT,
+                PostMessageW, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED,
                 SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+                SetWindowPos, ShowWindow, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
                 WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCCREATE,
                 WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
                 WS_OVERLAPPEDWINDOW,
@@ -111,7 +109,7 @@ pub fn create_window(
             lpszClassName: class_name,
             ..Default::default()
         };
-        if unsafe { RegisterClassW(&window_class) } == 0 {
+        if RegisterClassW(&window_class) == 0 {
             return Err(Error::from_win32().into());
         }
 
@@ -129,23 +127,21 @@ pub fn create_window(
         });
         let state_ptr = (&mut *state as *mut AppWindow).cast::<c_void>();
         let window_title = HSTRING::from(&config.title);
-        let hwnd = unsafe {
-            CreateWindowExW(
-                Default::default(),
-                class_name,
-                &window_title,
-                WS_OVERLAPPEDWINDOW,
-                windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-                windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-                config.width,
-                config.height,
-                None,
-                None,
-                instance,
-                Some(state_ptr.cast_const()),
-            )?
-        };
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(1);
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            class_name,
+            &window_title,
+            WS_OVERLAPPEDWINDOW,
+            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+            config.width,
+            config.height,
+            None,
+            None,
+            instance,
+            Some(state_ptr.cast_const()),
+        )?;
+        let dpi = GetDpiForWindow(hwnd).max(1);
         let (width, height) = client_size(hwnd)?;
         let renderer = Direct2DRenderer::new(hwnd, width.max(1), height.max(1), dpi, image)?;
         renderer.render(false)?;
@@ -153,9 +149,7 @@ pub fn create_window(
         state.dpi = dpi;
         state.visible = true;
 
-        unsafe {
-            let _ = ShowWindow(hwnd, if config.maximized { SW_SHOWMAXIMIZED } else { windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD(5) }); // SW_SHOW
-        }
+        let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
         state.update_size(hwnd)?;
 
         Ok((hwnd, *state))
@@ -227,7 +221,7 @@ unsafe extern "system" fn window_proc(
                 let _ = SetCursor(cursor);
                 if hovered && !state.tracking_mouse_leave {
                     let mut tracking = TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
                         hwndTrack: hwnd,
                         dwHoverTime: 0,

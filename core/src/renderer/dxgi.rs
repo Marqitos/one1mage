@@ -24,16 +24,12 @@ pub fn create_factory() -> Result<IDXGIFactory2> {
     unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }
 }
 
-/// Create a swap chain for composition (DirectComposition interop)
-pub fn create_swap_chain_for_composition(
-    factory: &IDXGIFactory2,
-    device: &ID3D11Device,
-    _hwnd: HWND,
+pub fn create_swap_chain_desc(
     width: u32,
     height: u32,
     buffer_count: u32,
-) -> Result<IDXGISwapChain1> {
-    let swap_chain_desc = DXGI_SWAP_CHAIN_DESC1 {
+) -> DXGI_SWAP_CHAIN_DESC1 {
+    DXGI_SWAP_CHAIN_DESC1 {
         Width: width,
         Height: height,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -48,7 +44,17 @@ pub fn create_swap_chain_for_composition(
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
         Flags: 0,
-    };
+    }
+}
+/// Create a swap chain for composition (DirectComposition interop)
+pub fn create_swap_chain_for_composition(
+    factory: &IDXGIFactory2,
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+    buffer_count: u32,
+) -> Result<IDXGISwapChain1> {
+    let swap_chain_desc = create_swap_chain_desc(width, height, buffer_count);
     unsafe {
         factory.CreateSwapChainForComposition(
             device,
@@ -67,22 +73,7 @@ pub fn create_swap_chain_for_hwnd(
     height: u32,
     buffer_count: u32,
 ) -> Result<IDXGISwapChain1> {
-    let swap_chain_desc = DXGI_SWAP_CHAIN_DESC1 {
-        Width: width,
-        Height: height,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        Stereo: BOOL(0),
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: buffer_count,
-        Scaling: DXGI_SCALING_STRETCH,
-        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-        Flags: 0,
-    };
+    let swap_chain_desc = create_swap_chain_desc(width, height, buffer_count);
     unsafe {
         factory.CreateSwapChainForHwnd(
             device,

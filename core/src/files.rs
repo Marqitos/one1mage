@@ -17,7 +17,7 @@ use mime_type::MimeType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 use std::slice::Iter;
 use crate::shell::explorer::ShellFolder;
@@ -108,6 +108,11 @@ impl FileInfo {
     /// Obtiene el nombre original del archivo.
     pub fn name(&self) -> &OsStr {
         &self.name
+    }
+    
+    pub fn path(&self) -> PathBuf {
+        self.folder().path()
+            .join(self.name())
     }
 
     /// Obtiene el tamaño del archivo en bytes.

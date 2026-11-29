@@ -40,7 +40,7 @@ fn sqlite_file_size(file_size: u64) -> rusqlite::Result<i64> {
 
 /// Image file record for database operations
 #[derive(Clone, Debug)]
-pub struct ImageFile {
+pub struct ImageInfo {
     pub file: FileInfo,
     pub hash: SHA256,
     pub width: u32,
@@ -77,7 +77,7 @@ impl ImageDatabase {
         Ok(Self { connection })
     }
 
-    pub(super) fn find_by_path(&self, file: &FileInfo) -> rusqlite::Result<Option<ImageFile>> {
+    pub(super) fn find_by_path(&self, file: &FileInfo) -> rusqlite::Result<Option<ImageInfo>> {
         let file_size = sqlite_file_size(file.file_size())?;
         self.connection
             .query_row(
@@ -87,7 +87,7 @@ impl ImageDatabase {
                  WHERE f.folder = ?1 AND f.name = ?2 AND i.file_size = ?3",
                 params![file.folder().canonical_name(), file.canonical_name(), file_size],
                 |row| {
-                    Ok(ImageFile {
+                    Ok(ImageInfo {
                         file: file.clone(),
                         hash: SHA256::new(row.get(0)?).unwrap(),
                         width: row.get(1)?,
@@ -103,7 +103,7 @@ impl ImageDatabase {
         &self,
         file: &FileInfo,
         hash: &SHA256,
-    ) -> rusqlite::Result<Option<ImageFile>> {
+    ) -> rusqlite::Result<Option<ImageInfo>> {
         let file_size = sqlite_file_size(file.file_size())?;
         self.connection
             .query_row(
@@ -112,7 +112,7 @@ impl ImageDatabase {
                  WHERE hash = ?1 AND file_size = ?2",
                 params![hash.value(), file_size],
                 |row| {
-                    Ok(ImageFile {
+                    Ok(ImageInfo {
                         file: file.clone(),
                         hash: hash.clone(),
                         width: row.get(0)?,
@@ -124,13 +124,13 @@ impl ImageDatabase {
             .optional()
     }
 
-    pub(super) fn add_file_location(&self, image: &ImageFile) -> rusqlite::Result<()> {
+    pub(super) fn add_file_location(&self, image: &ImageInfo) -> rusqlite::Result<()> {
         let transaction = self.connection.unchecked_transaction()?;
         Self::write_file_location(&transaction, image)?;
         transaction.commit()
     }
 
-    pub(super) fn store_image_file(&self, image: &ImageFile) -> rusqlite::Result<()> {
+    pub(super) fn store_image_file(&self, image: &ImageInfo) -> rusqlite::Result<()> {
         let file_size = sqlite_file_size(image.file.file_size())?;
         let id = image_id_from_hash(&image.hash);
         let transaction = self.connection.unchecked_transaction()?;
@@ -154,7 +154,7 @@ impl ImageDatabase {
 
     fn write_file_location(
         transaction: &Transaction<'_>,
-        image: &ImageFile,
+        image: &ImageInfo,
     ) -> rusqlite::Result<()> {
         let id = image_id_from_hash(&image.hash);
         transaction.execute(
@@ -196,8 +196,8 @@ mod tests {
         }
     }
 
-    fn sample_image(file: FileInfo, hash: &SHA256) -> ImageFile {
-        ImageFile {
+    fn sample_image(file: FileInfo, hash: &SHA256) -> ImageInfo {
+        ImageInfo {
             file,
                 hash: hash.clone(),
             width: 2,

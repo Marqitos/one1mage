@@ -13,7 +13,6 @@ pub mod hit_test;
 pub mod message_loop;
 pub mod win32;
 
-use crate::renderer::d2d::Direct2DRenderer;
 use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
@@ -27,8 +26,6 @@ pub struct WindowConfig {
     pub height: i32,
     /// Window title
     pub title: String,
-    /// Show maximized on startup
-    pub maximized: bool,
     /// Enable custom title bar with close button
     pub custom_title_bar: bool,
     /// Resize border thickness in DIPs
@@ -43,7 +40,6 @@ impl Default for WindowConfig {
             width: 1280,
             height: 800,
             title: "One1mage".to_string(),
-            maximized: true,
             custom_title_bar: true,
             resize_border_dip: 8.0,
             title_bar_height_dip: 50.0, // CLOSE_BUTTON_RADIUS_DIP
@@ -54,7 +50,7 @@ impl Default for WindowConfig {
 /// High-level window wrapper
 pub struct Window {
     hwnd: HWND,
-    app_window: crate::window::win32::AppWindow,
+    app_window: AppWindow,
     config: WindowConfig,
 }
 
@@ -62,7 +58,7 @@ impl Window {
     /// Create and show a new window with the given image
     pub fn show(path: &Path, config: WindowConfig) -> Result<()> {
         // Initialize DPI awareness
-        dpi::init_per_monitor_dpi_awareness_v2()?;
+        init_per_monitor_dpi_awareness_v2()?;
         
         // Load image
         let image = image::open(path)
@@ -78,7 +74,7 @@ impl Window {
         let (hwnd, app_window) = win32::create_window(&config, image)?;
         
         // Run message loop
-        message_loop::run_message_loop(hwnd, app_window)?;
+        run_message_loop(hwnd, app_window)?;
         
         Ok(())
     }

@@ -13,7 +13,6 @@ use crate::window::WindowConfig;
 use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
 
 /// Display backend type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,13 +97,12 @@ impl Display {
         let dpi = crate::window::dpi::get_dpi_for_window(hwnd);
         
         self.renderer = Self::create_renderer_with_fallback(
-                    &self.config,
+            &self.config,
             hwnd,
             width.max(1),
             height.max(1),
             dpi,
             image,
-            self.config.force_software,
         )?;
         
         // Determine which backend was used
@@ -115,12 +113,7 @@ impl Display {
         // Show window
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                hwnd,
-                if self.config.window.maximized { 
-                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED 
-                } else { 
-                    SW_SHOW
-                }
+                hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED
             );
         }
         
@@ -132,21 +125,20 @@ impl Display {
     
     /// Create renderer with automatic fallback
     fn create_renderer_with_fallback(
-            config: &DisplayConfig,
+        config: &DisplayConfig,
         hwnd: HWND,
         width: u32,
         height: u32,
         dpi: u32,
         image: image::RgbaImage,
-        force_software: bool,
     ) -> Result<Option<Box<dyn Renderer>>> {
-        if force_software {
+        if config.force_software {
             println!("Display: Forzando renderizado por software (GDI)");
             return Ok(Some(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?)));
         }
         
         // Try Direct2D with Composition first
-            if matches!(config.preferred_backend, DisplayBackend::Direct2DComposition) {
+        if matches!(config.preferred_backend, DisplayBackend::Direct2DComposition) {
             println!("Display: Intentando Direct2D con DirectComposition...");
             if let Ok(renderer) = RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone()) {
                 println!("Display: Direct2D con DirectComposition creado exitosamente");
@@ -156,7 +148,7 @@ impl Display {
         }
         
         // Try Direct2D without Composition
-            if matches!(config.preferred_backend, DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition) {
+        if matches!(config.preferred_backend, DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition) {
             println!("Display: Intentando Direct2D sin DirectComposition...");
             // For now, same as above - in future could create without composition
             if let Ok(renderer) = RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone()) {
