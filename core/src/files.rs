@@ -20,6 +20,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 use std::slice::Iter;
+use image::RgbaImage;
 use crate::shell::explorer::ShellFolder;
 
 /// Información sobre una carpeta del sistema de archivos.
@@ -120,7 +121,20 @@ impl FileInfo {
         self.file_size
     }
 
-    /// Ordena una lista de archivos según el orden del Explorador y/o orden natural.
+    pub fn load_image(&self) -> Result<(RgbaImage, Vec<u8>), io::Error> {
+        let bytes: Vec<u8> = fs::read(self.path())?;
+        // Decode image to RGBA
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("no se pudo decodificar '{}': {error}", self.path().display()),
+                )
+            })?
+            .into_rgba8();
+        Ok((image, bytes))
+    }
+    /// Ordena una lista de archivos según el orden del Explorador y/u orden natural.
     /// 
     /// # Argumentos
     /// * `files` - Lista mutable de archivos a ordenar.

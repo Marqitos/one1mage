@@ -34,11 +34,16 @@ impl SHA256 {
     /// Compute SHA-256 hash of a file
     pub fn from_file(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
+        Self::from_reader(&mut file)
+    }
+    
+    /// Compute SHA-256 hash of data
+    pub fn from_reader(reader: &mut dyn Read) -> io::Result<Self> {
         let mut hasher = Sha256Hasher::new();
         let mut buffer = [0; 64 * 1024];
 
         loop {
-            let bytes_read = file.read(&mut buffer)?;
+            let bytes_read = reader.read(&mut buffer)?;
             if bytes_read == 0 {
                 break;
             }
