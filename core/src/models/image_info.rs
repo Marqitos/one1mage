@@ -1,7 +1,7 @@
+use crate::{FileInfo, SHA256};
+use image::ImageReader;
 use std::io;
 use std::io::Cursor;
-use image::{ImageReader, RgbaImage};
-use crate::{FileInfo, SHA256};
 
 /// Image file information
 #[derive(Clone, Debug)]
@@ -28,8 +28,7 @@ impl ImageInfo {
         let height: u32;
         {
             let cursor = Cursor::new(&bytes);
-            let image_reader = ImageReader::new(cursor)
-                .with_guessed_format()?;
+            let image_reader = ImageReader::new(cursor).with_guessed_format()?;
             mime_type = match image_reader.format() {
                 Some(image::ImageFormat::Jpeg) => "image/jpeg".to_string(),
                 Some(image::ImageFormat::Png) => "image/png".to_string(),
@@ -50,8 +49,7 @@ impl ImageInfo {
             hash,
             width,
             height,
-            mime_type
+            mime_type,
         })
     }
-
 }

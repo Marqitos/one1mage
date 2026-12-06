@@ -326,25 +326,25 @@ impl Direct2DRenderer {
     }
 }
 
-    impl super::Renderer for Direct2DRenderer {
-        fn resize(&mut self, width: u32, height: u32, dpi: u32) -> windows::core::Result<()> {
-            // Default to not hovered for trait implementation
-            self.resize(width, height, dpi, false)
-        }
-    
-        fn render(&self) -> windows::core::Result<()> {
-            // Default to not hovered for trait implementation
-            self.render(false)
-        }
-    
-        fn size(&self) -> (u32, u32) {
-            self.size()
-        }
-    
-        fn dpi(&self) -> u32 {
-            self.dpi()
-        }
+impl super::Renderer for Direct2DRenderer {
+    fn resize(&mut self, width: u32, height: u32, dpi: u32) -> windows::core::Result<()> {
+        // Default to not hovered for trait implementation
+        self.resize(width, height, dpi, false)
     }
+
+    fn render(&self) -> windows::core::Result<()> {
+        // Default to not hovered for trait implementation
+        self.render(false)
+    }
+
+    fn size(&self) -> (u32, u32) {
+        self.size()
+    }
+
+    fn dpi(&self) -> u32 {
+        self.dpi()
+    }
+}
 
 /// Create a target bitmap from the swap chain
 fn create_target_bitmap(

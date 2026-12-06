@@ -15,7 +15,7 @@ use windows::{
 };
 
 /// Initialize per-monitor DPI awareness V2
-/// 
+///
 /// Must be called before creating any windows.
 pub fn init_per_monitor_dpi_awareness_v2() -> Result<()> {
     unsafe {

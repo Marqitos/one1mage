@@ -4,7 +4,7 @@
 //! and AppWindow state management.
 
 use crate::renderer::d2d::Direct2DRenderer;
-use crate::window::{hit_test, cursor};
+use crate::window::{cursor, hit_test};
 use std::ffi::c_void;
 use windows::{
     Win32::{
@@ -13,17 +13,16 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::WM_MOUSELEAVE,
-            HiDpi::{GetDpiForWindow},
+            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-                GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT,
-                PostMessageW, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED,
-                SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCCREATE,
-                WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
-                WS_OVERLAPPEDWINDOW,
+                GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT, PostMessageW,
+                PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, SWP_NOACTIVATE,
+                SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE,
+                WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
+                WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -100,7 +99,7 @@ pub fn create_window(
         let cursors = cursor::load_standard_cursors()?;
         let arrow_cursor = cursors.arrow;
         let hand_cursor = cursors.hand;
-        
+
         let window_class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),

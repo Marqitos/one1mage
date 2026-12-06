@@ -2,7 +2,6 @@
 //!
 //! Provides the standard Windows message loop with proper
 /// error handling and cleanup.
-
 use crate::window::AppWindow;
 use std::io;
 use windows::{
@@ -16,10 +15,10 @@ use windows::{
 };
 
 /// Run the standard Windows message loop
-/// 
+///
 /// Returns Ok(()) on normal exit, Err with failure message if the window
 /// recorded a failure, or Err with Windows error if GetMessage fails.
-pub fn run_message_loop(hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
+pub fn run_message_loop(_hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
     let mut message = MSG::default();
 
     loop {
@@ -45,7 +44,9 @@ pub fn run_message_loop(hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
 
 /// Post a quit message to the message loop
 pub fn post_quit_message(exit_code: i32) {
-    unsafe { PostQuitMessage(exit_code); }
+    unsafe {
+        PostQuitMessage(exit_code);
+    }
 }
 
 #[cfg(test)]

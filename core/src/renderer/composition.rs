@@ -4,12 +4,11 @@
 //! targets for HWND, and visuals for independent visual tree.
 
 use windows::{
+    Win32::Foundation::{BOOL, HWND},
     Win32::Graphics::DirectComposition::{
-        DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
-        IDCompositionVisual,
+        DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
     },
     Win32::Graphics::Dxgi::IDXGIDevice,
-    Win32::Foundation::{BOOL, HWND},
     core::Result,
 };
 
@@ -41,10 +40,7 @@ pub fn set_visual_content(
 }
 
 /// Set the root visual on a target
-pub fn set_root_visual(
-    target: &IDCompositionTarget,
-    visual: &IDCompositionVisual,
-) -> Result<()> {
+pub fn set_root_visual(target: &IDCompositionTarget, visual: &IDCompositionVisual) -> Result<()> {
     unsafe { target.SetRoot(visual) }
 }
 
@@ -59,7 +55,11 @@ pub fn setup_composition_chain(
     hwnd: HWND,
     swap_chain: &windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
     topmost: bool,
-) -> Result<(IDCompositionDevice, IDCompositionTarget, IDCompositionVisual)> {
+) -> Result<(
+    IDCompositionDevice,
+    IDCompositionTarget,
+    IDCompositionVisual,
+)> {
     let comp_device = create_device(dxgi_device)?;
     let target = create_target_for_hwnd(&comp_device, hwnd, topmost)?;
     let visual = create_visual(&comp_device)?;

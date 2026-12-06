@@ -58,19 +58,19 @@ impl Display {
     pub fn new(config: DisplayConfig) -> Self {
         println!("Display: Inicializando gestor de visualización...");
         println!("Display: Backend preferido: {:?}", config.preferred_backend);
-        
+
         Self {
             config,
             renderer: None,
             backend_used: None,
         }
     }
-    
+
     /// Create with default configuration
     pub fn default() -> Self {
         Self::new(DisplayConfig::default())
     }
-    
+
     /// Show an image in a window with automatic renderer selection
     pub fn show_image(&mut self, image_path: &Path) -> Result<()> {
         // Load image
@@ -82,20 +82,18 @@ impl Display {
                 )
             })?
             .into_rgba8();
-        
+
         // Initialize DPI awareness
         crate::window::dpi::init_per_monitor_dpi_awareness_v2()?;
-        
+
         // Create window
-        let (hwnd, mut app_window) = crate::window::win32::create_window(
-            &self.config.window,
-            image.clone(),
-        )?;
-        
+        let (hwnd, app_window) =
+            crate::window::win32::create_window(&self.config.window, image.clone())?;
+
         // Try to create renderer with fallback
         let (width, height) = crate::window::win32::client_size(hwnd)?;
         let dpi = crate::window::dpi::get_dpi_for_window(hwnd);
-        
+
         self.renderer = Self::create_renderer_with_fallback(
             &self.config,
             hwnd,
@@ -104,25 +102,26 @@ impl Display {
             dpi,
             image,
         )?;
-        
+
         // Determine which backend was used
         self.backend_used = Some(self.detect_backend());
-        
+
         println!("Display: Usando backend: {:?}", self.backend_used.unwrap());
-        
+
         // Show window
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED,
             );
         }
-        
+
         // Run message loop
         crate::window::message_loop::run_message_loop(hwnd, app_window)?;
-        
+
         Ok(())
     }
-    
+
     /// Create renderer with automatic fallback
     fn create_renderer_with_fallback(
         config: &DisplayConfig,
@@ -134,35 +133,51 @@ impl Display {
     ) -> Result<Option<Box<dyn Renderer>>> {
         if config.force_software {
             println!("Display: Forzando renderizado por software (GDI)");
-            return Ok(Some(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?)));
+            return Ok(Some(Box::new(GdiRenderer::new(
+                hwnd, width, height, dpi, image,
+            )?)));
         }
-        
+
         // Try Direct2D with Composition first
-        if matches!(config.preferred_backend, DisplayBackend::Direct2DComposition) {
+        if matches!(
+            config.preferred_backend,
+            DisplayBackend::Direct2DComposition
+        ) {
             println!("Display: Intentando Direct2D con DirectComposition...");
-            if let Ok(renderer) = RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone()) {
+            if let Ok(renderer) =
+                RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone())
+            {
                 println!("Display: Direct2D con DirectComposition creado exitosamente");
                 return Ok(Some(Box::new(renderer)));
             }
-            println!("Display: Direct2D con DirectComposition no disponible, intentando fallback...");
+            println!(
+                "Display: Direct2D con DirectComposition no disponible, intentando fallback..."
+            );
         }
-        
+
         // Try Direct2D without Composition
-        if matches!(config.preferred_backend, DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition) {
+        if matches!(
+            config.preferred_backend,
+            DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition
+        ) {
             println!("Display: Intentando Direct2D sin DirectComposition...");
             // For now, same as above - in future could create without composition
-            if let Ok(renderer) = RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone()) {
+            if let Ok(renderer) =
+                RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone())
+            {
                 println!("Display: Direct2D creado exitosamente");
                 return Ok(Some(Box::new(renderer)));
             }
             println!("Display: Direct2D no disponible, intentando GDI...");
         }
-        
+
         // Fallback to GDI
         println!("Display: Usando fallback GDI/GDI+");
-        Ok(Some(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?)))
+        Ok(Some(Box::new(GdiRenderer::new(
+            hwnd, width, height, dpi, image,
+        )?)))
     }
-    
+
     fn detect_backend(&self) -> DisplayBackend {
         // In a real implementation, we'd check the actual renderer type
         // For now, return based on what we tried
@@ -172,15 +187,18 @@ impl Display {
             DisplayBackend::Gdi
         }
     }
-    
+
     /// Get the backend that was actually used
     pub fn backend_used(&self) -> Option<DisplayBackend> {
         self.backend_used
     }
-    
+
     /// Check if hardware acceleration is active
     pub fn is_hardware_accelerated(&self) -> bool {
-        matches!(self.backend_used, Some(DisplayBackend::Direct2DComposition | DisplayBackend::Direct2D))
+        matches!(
+            self.backend_used,
+            Some(DisplayBackend::Direct2DComposition | DisplayBackend::Direct2D)
+        )
     }
 }
 
@@ -203,7 +221,10 @@ impl GdiRenderer {
         dpi: u32,
         image: image::RgbaImage,
     ) -> Result<Self> {
-        println!("GdiRenderer: Creando renderer GDI ({}x{} @ {} DPI)", width, height, dpi);
+        println!(
+            "GdiRenderer: Creando renderer GDI ({}x{} @ {} DPI)",
+            width, height, dpi
+        );
         Ok(Self {
             hwnd,
             width,
@@ -219,24 +240,30 @@ impl Renderer for GdiRenderer {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        println!("GdiRenderer: Redimensionando a {}x{} @ {} DPI", width, height, dpi);
+        println!(
+            "GdiRenderer: Redimensionando a {}x{} @ {} DPI",
+            width, height, dpi
+        );
         self.width = width;
         self.height = height;
         self.dpi = dpi;
         Ok(())
     }
-    
+
     fn render(&self) -> Result<()> {
         // In a real implementation, this would use GDI/GDI+ to draw
         // For now, just log
-        println!("GdiRenderer: Renderizando frame ({}x{})", self.width, self.height);
+        println!(
+            "GdiRenderer: Renderizando frame ({}x{})",
+            self.width, self.height
+        );
         Ok(())
     }
-    
+
     fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
-    
+
     fn dpi(&self) -> u32 {
         self.dpi
     }
@@ -249,7 +276,10 @@ mod tests {
     #[test]
     fn display_config_default() {
         let config = DisplayConfig::default();
-        assert_eq!(config.preferred_backend, DisplayBackend::Direct2DComposition);
+        assert_eq!(
+            config.preferred_backend,
+            DisplayBackend::Direct2DComposition
+        );
         assert!(!config.force_software);
     }
 

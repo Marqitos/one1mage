@@ -1,10 +1,9 @@
-
 pub mod file_system;
 pub mod null;
 
+use crate::ImageDatabase;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use crate::ImageDatabase;
 
 /// Cache directory structure
 pub struct Cache(PathBuf);
@@ -25,21 +24,21 @@ impl Cache {
         &self.0
     }
 
+    /// Get thumbnail path for a hash (uses sharding: first 2 chars / thumb / rest)
+    pub fn thumbnail_path(&self, hash: &crate::SHA256) -> PathBuf {
+        self.0.join(hash.first()).join("thumb").join(hash.last())
+    }
+
     /// Get thumbnail for a hash
     pub fn thumbnail(&self, hash: &crate::SHA256) -> Option<File> {
-        // thumbnail path for a hash (uses sharding: first 2 chars / thumb / rest)
-        let path = self.0
-            .join(hash.first())
-            .join("thumb")
-            .join(hash.last());
-        if path.exists() &&
-           path.is_file() {
+        let path = self.thumbnail_path(hash);
+        if path.exists() && path.is_file() {
             match File::open(&path) {
                 Ok(file) => Some(file),
                 Err(_) => {
                     // TODO: Registrar el error
                     None
-                },
+                }
             }
         } else {
             if let Some(parent) = path.parent() {

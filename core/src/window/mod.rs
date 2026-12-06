@@ -59,7 +59,7 @@ impl Window {
     pub fn show(path: &Path, config: WindowConfig) -> Result<()> {
         // Initialize DPI awareness
         init_per_monitor_dpi_awareness_v2()?;
-        
+
         // Load image
         let image = image::open(path)
             .map_err(|error| {
@@ -69,30 +69,30 @@ impl Window {
                 )
             })?
             .into_rgba8();
-        
+
         // Create window class and window
         let (hwnd, app_window) = win32::create_window(&config, image)?;
-        
+
         // Run message loop
         run_message_loop(hwnd, app_window)?;
-        
+
         Ok(())
     }
-    
+
     /// Get the window handle
     pub fn hwnd(&self) -> HWND {
         self.hwnd
     }
-    
+
     /// Get the window config
     pub fn config(&self) -> &WindowConfig {
         &self.config
     }
 }
 
+pub use cursor::{StandardCursors, load_standard_cursors};
+pub use dpi::{get_dpi_for_window, init_per_monitor_dpi_awareness_v2};
+pub use hit_test::{close_button_contains_dip, hit_test};
+pub use message_loop::run_message_loop;
 /// Re-export key types
 pub use win32::AppWindow;
-pub use dpi::{init_per_monitor_dpi_awareness_v2, get_dpi_for_window};
-pub use hit_test::{hit_test, close_button_contains_dip};
-pub use cursor::{load_standard_cursors, StandardCursors};
-pub use message_loop::run_message_loop;

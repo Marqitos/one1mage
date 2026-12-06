@@ -35,4 +35,4 @@ pub use renderer::d2d::Direct2DRenderer;
 pub use renderer::{Renderer, RendererConfig, RendererFactory};
 pub use shell::{compare_names_natural, get_explorer_folder_order, os_strs_equal_ignore_case};
 pub use storage::AppStoragePaths;
-pub use window::{Window, WindowConfig, hit_test, dpi};
+pub use window::{Window, WindowConfig, dpi, hit_test};
