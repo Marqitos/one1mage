@@ -6,20 +6,16 @@
 //! - Database integration
 //! - Folder listing and navigation
 
-pub mod config;
-
-use std::ops::Deref;
-use crate::database::memory::InMemoryImageDatabase;
-use crate::database::sqlite::SqliteImageDatabase;
-use crate::files::{FileInfo, FolderListing};
 use crate::ImageDatabase;
+use crate::files::{FileInfo, FolderListing};
+use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
+use log::{debug, warn};
 use std::path::Path;
-use crate::models::image_info::ImageInfo;
 
 /// Stores singletons for use throughout the application
-struct AppService {
+pub struct AppService {
     // Config
     // Create local storage folder if not exists
     create_storage: bool,
@@ -32,7 +28,7 @@ struct AppService {
 
 impl AppService {
     /// Return a new AppService
-    pub fn new(create_storage: bool) -> AppService{
+    pub fn new(create_storage: bool) -> AppService {
         AppService {
             create_storage,
             database: None,
@@ -40,39 +36,48 @@ impl AppService {
         }
     }
 
-    pub fn database(&mut self) -> Box<&dyn ImageDatabase> {
+    pub fn database(&mut self) -> &dyn ImageDatabase {
         if self.database.is_none() {
-            self.database = self.storage_paths().unwrap()
-                .database().into();
+            let storage = self
+                .storage_paths
+                .as_ref()
+                .expect("storage_paths must be initialized");
+            self.database = Some(storage.database());
         }
-        
-        Box::new(&self.database.unwrap())
+
+        self.database.as_deref().unwrap()
     }
 
-    pub fn storage_paths(&mut self) -> Result<Box<&dyn AppStoragePaths>, Box<dyn std::error::Error>> {
-        match self.storage_paths {
-            Some(storage_paths) => {
-                Ok(Box::new(&(*storage_paths)))
-            },
-            None => {
-                if let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
-                    match FileStoragePaths::new(&local_app_data, self.create_storage) {
-                        Ok(storage_paths) => {
-                            self.storage_paths = Some(Box::new(storage_paths));
-                            Ok(Box::new(&(*self.storage_paths.unwrap())))
-                        },
-                        Err(error) => {
-                            eprintln!("no se ha podido crear la carpeta de configuración: {}", error);
-                            Err(Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, error)))
-                        }
+    pub fn storage_paths(&mut self) -> Result<&dyn AppStoragePaths, Box<dyn std::error::Error>> {
+        if self.storage_paths.is_none() {
+            if let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
+                match FileStoragePaths::new(&local_app_data, self.create_storage) {
+                    Ok(storage_paths) => {
+                        debug!("Using local app data directory:{}", storage_paths);
+                        self.storage_paths = Some(Box::new(storage_paths));
                     }
-                } else {
-                    eprintln!("no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)");
-                    Err(Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                                                     "no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)")))
+                    Err(error) => {
+                        warn!(
+                            "no se ha podido crear la carpeta de configuración: {}",
+                            error
+                        );
+                        return Err(Box::new(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            error,
+                        )));
+                    }
                 }
+            } else {
+                let message = "no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)";
+                warn!("{}", message);
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    message,
+                )));
             }
         }
+
+        Ok(self.storage_paths.as_ref().unwrap().as_ref())
     }
 
     /// Main application entry point
@@ -80,46 +85,58 @@ impl AppService {
     /// Load the image viewer with the specified file.
     pub fn run(image_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let mut app_service = AppService::new(true);
-        let storage_paths = app_service.storage_paths()?;
-        let mut database: Box<&dyn ImageDatabase> = app_service.database();
 
-        // TODO: Mover usar un ImageService sin cache
-        // Create image service
-
-        // Resolve image info
-        let file_info = FileInfo::from_path(image_path)
-            .map_err(|error| format!("no se pudo inspeccionar '{}': {error}", image_path.display()))?;
-
-        let image_info = database.get_by_path(&file_info);
-
-        // Show window
-        crate::window::Window::show(image_path, crate::window::WindowConfig {
-            title: file_info.name().to_string_lossy().to_string(),
-            ..Default::default()
+        // Get folder listing first (doesn't need database)
+        let file_info = FileInfo::from_path(image_path).map_err(|error| {
+            format!(
+                "no se pudo inspeccionar '{}': {error}",
+                image_path.display()
+            )
         })?;
 
-        // Get folder listing
         let folder_images = FolderListing::from_file_info(&file_info)?;
 
-        // Ensure thumbnail cache directory exists
-        let thumbnail_path = storage_paths.cache()
-            .thumbnail(&image_info.hash());
+        // Get database and image info first
+        let database = app_service.database();
+        let image_info = database.get_by_path(&file_info);
 
+        // Get storage paths
+        let storage_paths = app_service.storage_paths()?;
+
+        let thumbnail_path = if let Some(ref info) = image_info {
+            Some(storage_paths.cache().thumbnail_path(&info.hash))
+        } else {
+            None
+        };
+
+        // Show window
+        crate::window::Window::show(
+            image_path,
+            crate::window::WindowConfig {
+                title: file_info.name().to_string_lossy().to_string(),
+                ..Default::default()
+            },
+        )?;
 
         // Print info
-        print_image_info(&image_info, &folder_images, &storage_paths, &thumbnail_path);
+        if let Some(ref info) = image_info {
+            print_image_info(
+                info,
+                &folder_images,
+                storage_paths,
+                thumbnail_path.as_deref(),
+            );
+        }
 
         Ok(())
     }
 }
-
-
 /// Print image information to console
 fn print_image_info(
     info: &ImageInfo,
     folder_images: &FolderListing,
     storage_paths: &dyn AppStoragePaths,
-    thumbnail_path: &Path,
+    thumbnail_path: Option<&Path>,
 ) {
     println!("Ruta: {:?}", info.file.path());
     println!("Carpeta: {:?}", info.file.folder());
@@ -142,7 +159,12 @@ fn print_image_info(
     );
     for (index, file) in folder_images.files().enumerate() {
         let marker = if let Some(current_index) = folder_images.current_index()
-            && index == *current_index { ">" } else { " " };
+            && index == *current_index
+        {
+            ">"
+        } else {
+            " "
+        };
         println!("{marker} {}", file.name().to_string_lossy());
     }
 }
@@ -150,12 +172,13 @@ fn print_image_info(
 #[cfg(test)]
 mod tests {
     use crate::storage::AppStoragePaths;
+    use crate::storage::file_system::FileStoragePaths;
     use std::path::Path;
 
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
-        let paths = AppStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"), false)
-            .unwrap();
+        let paths =
+            FileStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"), false).unwrap();
 
         assert_eq!(
             paths.database_file(),

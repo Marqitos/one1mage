@@ -2,10 +2,12 @@
 //!
 //! Full-featured SQLite backend with schema migration support.
 
-use crate::{ImageDatabase, SHA256};
 use crate::files::FileInfo;
 use crate::models::image_info::ImageInfo;
+use crate::{ImageDatabase, SHA256};
 use rusqlite::{Connection, Transaction, params};
+use std::any::Any;
+use std::fmt::{Display, Formatter};
 use std::path::Path;
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -45,8 +47,10 @@ fn sqlite_file_size(file_size: u64) -> rusqlite::Result<i64> {
 }
 
 /// SQLite-backed image database with full caching support
+#[derive(Debug)]
 pub struct SqliteImageDatabase {
     connection: Mutex<Connection>,
+    path: String,
 }
 
 impl SqliteImageDatabase {
@@ -75,7 +79,10 @@ impl SqliteImageDatabase {
             transaction.commit()?;
         }
 
-            Ok(Self { connection: Mutex::new(connection) })
+        Ok(Self {
+            connection: Mutex::new(connection),
+            path: path.to_str().unwrap().to_string(),
+        })
     }
 
     /// Get a reference to the underlying connection (for testing)
@@ -93,23 +100,26 @@ impl ImageDatabase for SqliteImageDatabase {
             }
         };
         let conn = self.connection.lock().unwrap();
-        match conn
-            .query_row(
-                "SELECT i.hash, i.width, i.height, i.mime_type
+        match conn.query_row(
+            "SELECT i.hash, i.width, i.height, i.mime_type
                  FROM image_files AS f
                  JOIN images AS i ON i.id = f.image_id
                  WHERE f.folder = ?1 AND f.name = ?2 AND i.file_size = ?3",
-                params![file.folder().canonical_name(), file.canonical_name(), file_size],
-                |row| {
-                    Ok(ImageInfo {
-                        file: file.clone(),
-                        hash: SHA256::new(row.get(0)?).unwrap(),
-                        width: row.get(1)?,
-                        height: row.get(2)?,
-                        mime_type: row.get(3)?,
-                    })
-                },
-            ) {
+            params![
+                file.folder().canonical_name(),
+                file.canonical_name(),
+                file_size
+            ],
+            |row| {
+                Ok(ImageInfo {
+                    file: file.clone(),
+                    hash: SHA256::new(row.get(0)?).unwrap(),
+                    width: row.get(1)?,
+                    height: row.get(2)?,
+                    mime_type: row.get(3)?,
+                })
+            },
+        ) {
             Ok(result) => Some(result),
             Err(_) => None,
         }
@@ -121,28 +131,30 @@ impl ImageDatabase for SqliteImageDatabase {
             Err(_) => return None,
         };
         let conn = self.connection.lock().unwrap();
-        match conn
-            .query_row(
-                "SELECT width, height, mime_type
+        match conn.query_row(
+            "SELECT width, height, mime_type
                  FROM images
                  WHERE hash = ?1 AND file_size = ?2",
-                params![hash.value(), file_size],
-                |row| {
-                    Ok(ImageInfo {
-                        file: file.clone(),
-                        hash: hash.clone(),
-                        width: row.get(0)?,
-                        height: row.get(1)?,
-                        mime_type: row.get(2)?,
-                    })
-                },
-            ) {
+            params![hash.value(), file_size],
+            |row| {
+                Ok(ImageInfo {
+                    file: file.clone(),
+                    hash: hash.clone(),
+                    width: row.get(0)?,
+                    height: row.get(1)?,
+                    mime_type: row.get(2)?,
+                })
+            },
+        ) {
             Ok(result) => Some(result),
             Err(_) => None,
         }
     }
 
-    fn add_file_location(&mut self, image: &ImageInfo) -> Result<(), Box<dyn std::error::Error>> {
+    fn add_file_location(
+        &mut self,
+        image: &ImageInfo,
+    ) -> Result<(), Box<dyn std::error::Error + '_>> {
         let conn = self.connection.lock()?;
         let transaction = conn.unchecked_transaction()?;
         Self::write_file_location(&transaction, image)?;
@@ -150,7 +162,10 @@ impl ImageDatabase for SqliteImageDatabase {
         Ok(())
     }
 
-    fn store_image_file(&mut self, image: &ImageInfo) -> Result<(), Box<dyn std::error::Error>> {
+    fn store_image_file(
+        &mut self,
+        image: &ImageInfo,
+    ) -> Result<(), Box<dyn std::error::Error + '_>> {
         let file_size = sqlite_file_size(image.file.file_size())?;
         let id = image_id_from_hash(&image.hash);
         let conn = self.connection.lock()?;
@@ -177,8 +192,17 @@ impl ImageDatabase for SqliteImageDatabase {
     fn as_dynamic(&self) -> &dyn ImageDatabase {
         self
     }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
+impl Display for SqliteImageDatabase {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.path)
+    }
+}
 impl SqliteImageDatabase {
     fn write_file_location(
         transaction: &Transaction<'_>,
@@ -189,7 +213,11 @@ impl SqliteImageDatabase {
             "INSERT INTO image_files (folder, name, image_id)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(folder, name) DO UPDATE SET image_id = excluded.image_id",
-            params![image.file.folder().canonical_name(), image.file.canonical_name(), id],
+            params![
+                image.file.folder().canonical_name(),
+                image.file.canonical_name(),
+                id
+            ],
         )?;
         Ok(())
     }
@@ -198,11 +226,11 @@ impl SqliteImageDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SHA256;
     use crate::database::ImageDatabase;
     use crate::files::FileInfo;
-    use crate::SHA256;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TemporaryDatabase(PathBuf);
 
@@ -238,8 +266,8 @@ mod tests {
     fn open_creates_the_image_tables_and_enables_foreign_keys() {
         let temp_database = TemporaryDatabase::new();
         let database = SqliteImageDatabase::open(&temp_database.0).unwrap();
-            let conn = database.connection();
-            let image_tables: i64 = conn
+        let conn = database.connection();
+        let image_tables: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master
                  WHERE type = 'table' AND name IN ('images', 'image_files')",
@@ -247,10 +275,10 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-            let foreign_keys_enabled: i64 = conn
+        let foreign_keys_enabled: i64 = conn
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .unwrap();
-            let schema_version: i64 = conn
+        let schema_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
 
@@ -265,7 +293,7 @@ mod tests {
         let temp_database = TemporaryDatabase::new();
         {
             let connection = Connection::open(&temp_database.0).unwrap();
-                // Create the exact schema that migration v0 would create (with CHECK constraints)
+            // Create the exact schema that migration v0 would create (with CHECK constraints)
             connection
                 .execute_batch(
                     "CREATE TABLE images (
@@ -288,11 +316,11 @@ mod tests {
         }
 
         let database = SqliteImageDatabase::open(&temp_database.0).unwrap();
-            let conn = database.connection();
-            let image_count: i64 = conn
+        let conn = database.connection();
+        let image_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM images", [], |row| row.get(0))
             .unwrap();
-            let schema_version: i64 = conn
+        let schema_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
 
@@ -304,9 +332,9 @@ mod tests {
     fn image_files_reject_unknown_image_ids() {
         let temp_database = TemporaryDatabase::new();
         let database = SqliteImageDatabase::open(&temp_database.0).unwrap();
-            let conn = database.connection();
+        let conn = database.connection();
 
-            let error = conn
+        let error = conn
             .execute(
                 "INSERT INTO image_files (folder, name, image_id)
                  VALUES (?1, ?2, ?3)",
@@ -347,17 +375,15 @@ mod tests {
         database.store_image_file(&original).unwrap();
 
         let duplicate_file = FileInfo::sample_file(r"c:\copies", "copy.png");
-        let found = database
-            .get_by_hash(&duplicate_file, &hash)
-            .unwrap();
+        let found = database.get_by_hash(&duplicate_file, &hash).unwrap();
         database.add_file_location(&found).unwrap();
 
         let wrong_size = duplicate_file.with_file_size(duplicate_file.file_size() + 1);
         assert!(database.get_by_hash(&wrong_size, &hash).is_none());
         assert!(database.get_by_path(&duplicate_file).is_some());
 
-            let conn = database.connection();
-            let linked_rows: i64 = conn
+        let conn = database.connection();
+        let linked_rows: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM image_files WHERE image_id = ?1",
                 [image_id_from_hash(&hash)],
@@ -380,11 +406,11 @@ mod tests {
         database.store_image_file(&duplicate_path).unwrap();
         database.store_image_file(&duplicate_content).unwrap();
 
-            let conn = database.connection();
-            let image_rows: i64 = conn
+        let conn = database.connection();
+        let image_rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM images", [], |row| row.get(0))
             .unwrap();
-            let file_rows: i64 = conn
+        let file_rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM image_files", [], |row| row.get(0))
             .unwrap();
 
