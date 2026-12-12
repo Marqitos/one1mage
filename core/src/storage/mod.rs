@@ -2,11 +2,12 @@ pub mod file_system;
 pub mod null;
 
 use crate::ImageDatabase;
+use log::{error, warn};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 /// Cache directory structure
-pub struct Cache(PathBuf);
+pub struct Cache(pub PathBuf);
 
 /// Application storage paths (database, cache)
 pub trait AppStoragePaths {
@@ -35,17 +36,61 @@ impl Cache {
         if path.exists() && path.is_file() {
             match File::open(&path) {
                 Ok(file) => Some(file),
-                Err(_) => {
-                    // TODO: Registrar el error
+                Err(error) => {
+                    error!("Error al cargar la miniatura: {}", error);
                     None
                 }
             }
         } else {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).ok();
-                // else: no se pudo determinar la carpeta de la miniatura
+            } else {
+                warn!("no se pudo determinar la carpeta de la miniatura");
             }
             None
         }
+    }
+
+    /// Load or generate a preview image at the specified dimensions
+    pub fn preview(
+        &self,
+        info: &crate::models::image_info::ImageInfo,
+        preview_width: u32,
+        preview_height: u32,
+        _thumbnail: Option<image::RgbaImage>,
+    ) -> image::RgbaImage {
+        // Try to load from cache first
+        let preview_path = self
+            .0
+            .join(info.hash.first())
+            .join("preview")
+            .join(format!("{}x{}.png", preview_width, preview_height));
+
+        if preview_path.exists() && preview_path.is_file() {
+            if let Ok(image) = image::open(&preview_path) {
+                return image.into_rgba8();
+            }
+        }
+
+        // Generate preview from original image
+        let original_path = info.file.path();
+        if let Ok(image) = image::open(&original_path) {
+            let preview = image.resize(
+                preview_width,
+                preview_height,
+                image::imageops::FilterType::Lanczos3,
+            );
+
+            // Save to cache for future use
+            if let Some(parent) = preview_path.parent() {
+                std::fs::create_dir_all(parent).ok();
+            }
+            let _ = preview.save(&preview_path);
+
+            return preview.into_rgba8();
+        }
+
+        // Fallback: return a placeholder
+        image::RgbaImage::new(preview_width.max(1), preview_height.max(1))
     }
 }

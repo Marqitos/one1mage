@@ -72,6 +72,9 @@ pub trait Renderer {
     /// Render a frame
     fn render(&self) -> Result<()>;
 
+    /// Update the displayed image
+    fn update_image(&mut self, image: image::RgbaImage) -> Result<()>;
+
     /// Get current size
     fn size(&self) -> (u32, u32);
 

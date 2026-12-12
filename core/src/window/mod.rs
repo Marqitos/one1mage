@@ -55,28 +55,52 @@ pub struct Window {
 }
 
 impl Window {
-    /// Create and show a new window with the given image
-    pub fn show(path: &Path, config: WindowConfig) -> Result<()> {
+    /// Create a new window without an image
+    pub fn new(config: WindowConfig) -> Result<Self> {
+        Self::new_with_receiver(config, None)
+    }
+
+    /// Create a new window with an optional background image receiver
+    pub fn new_with_receiver(
+        config: WindowConfig,
+        image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+    ) -> Result<Self> {
         // Initialize DPI awareness
         init_per_monitor_dpi_awareness_v2()?;
 
-        // Load image
-        let image = image::open(path)
-            .map_err(|error| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("no se pudo decodificar '{}': {error}", path.display()),
-                )
-            })?
-            .into_rgba8();
+        // Create window class and window with a placeholder image (1x1 transparent)
+        let placeholder_image = image::RgbaImage::new(1, 1);
+        let (hwnd, app_window) = win32::create_window(&config, placeholder_image, image_receiver)?;
 
-        // Create window class and window
-        let (hwnd, app_window) = win32::create_window(&config, image)?;
+        Ok(Self {
+            hwnd,
+            app_window,
+            config,
+        })
+    }
 
-        // Run message loop
-        run_message_loop(hwnd, app_window)?;
+    /// Display an image in the window
+    pub fn display_image(&mut self, image: image::RgbaImage) -> Result<()> {
+        // Update the renderer with the new image
+        self.app_window.update_image(image)?;
+
+        // Show window if not already visible
+        if !self.app_window.visible {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    self.hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED,
+                );
+            }
+            self.app_window.visible = true;
+        }
 
         Ok(())
+    }
+
+    /// Run the message loop
+    pub fn run(self) -> Result<()> {
+        run_message_loop(self.hwnd, self.app_window)
     }
 
     /// Get the window handle

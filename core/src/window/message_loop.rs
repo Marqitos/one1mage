@@ -23,22 +23,20 @@ pub fn run_message_loop(_hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
 
     loop {
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
-        if result.0 == -1 {
-            return Err(windows::core::Error::from_win32().into());
+        match result.0 {
+            0 => {
+                return if let Some(error) = app_window.failure.take() {
+                    Err(io::Error::other(error).into())
+                } else {
+                    Ok(())
+                };
+            }
+            -1 => return Err(windows::core::Error::from_win32().into()),
+            _ => unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            },
         }
-        if result.0 == 0 {
-            break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-
-    if let Some(error) = app_window.failure.take() {
-        Err(io::Error::other(error).into())
-    } else {
-        Ok(())
     }
 }
 

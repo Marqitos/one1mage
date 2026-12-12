@@ -14,11 +14,11 @@ pub struct ImageInfo {
 }
 
 impl ImageInfo {
-    pub fn from_file_n_data(file: FileInfo, bytes: Vec<u8>) -> Result<Self, io::Error> {
+    pub fn from_file_n_data(file: FileInfo, bytes: &Vec<u8>) -> Result<Self, io::Error> {
         // Compute hash
         let hash: SHA256;
         {
-            let mut cursor = Cursor::new(&bytes);
+            let mut cursor = Cursor::new(bytes);
             hash = SHA256::from_reader(&mut cursor)?;
         }
 
@@ -27,7 +27,7 @@ impl ImageInfo {
         let width: u32;
         let height: u32;
         {
-            let cursor = Cursor::new(&bytes);
+            let cursor = Cursor::new(bytes);
             let image_reader = ImageReader::new(cursor).with_guessed_format()?;
             mime_type = match image_reader.format() {
                 Some(image::ImageFormat::Jpeg) => "image/jpeg".to_string(),

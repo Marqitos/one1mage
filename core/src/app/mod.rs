@@ -6,41 +6,51 @@
 //! - Database integration
 //! - Folder listing and navigation
 
+mod resource_manager;
+
 use crate::ImageDatabase;
+use crate::app::resource_manager::ResourceManager;
 use crate::files::{FileInfo, FolderListing};
 use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
-use log::{debug, warn};
+use image::RgbaImage;
+use log::{info, warn};
 use std::path::Path;
+use std::thread;
 
 /// Stores singletons for use throughout the application
 pub struct AppService {
     // Config
-    // Create local storage folder if not exists
+    // - Create local storage folder if not exists
     create_storage: bool,
+    // - UI language
+    lang: String,
     // Singletons
     // - Database tier singleton
     database: Option<Box<dyn ImageDatabase>>,
     // - Local storage singleton
     storage_paths: Option<Box<dyn AppStoragePaths>>,
+    // - Localized resources
+    resource_manager: Option<ResourceManager>,
 }
 
 impl AppService {
     /// Return a new AppService
-    pub fn new(create_storage: bool) -> AppService {
+    pub fn new(create_storage: bool, lang: String) -> AppService {
         AppService {
             create_storage,
+            lang,
             database: None,
             storage_paths: None,
+            resource_manager: None,
         }
     }
 
     pub fn database(&mut self) -> &dyn ImageDatabase {
         if self.database.is_none() {
             let storage = self
-                .storage_paths
-                .as_ref()
+                .storage_paths()
                 .expect("storage_paths must be initialized");
             self.database = Some(storage.database());
         }
@@ -53,7 +63,7 @@ impl AppService {
             if let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
                 match FileStoragePaths::new(&local_app_data, self.create_storage) {
                     Ok(storage_paths) => {
-                        debug!("Using local app data directory:{}", storage_paths);
+                        info!("Usando la carpeta `local app data`: {}", storage_paths);
                         self.storage_paths = Some(Box::new(storage_paths));
                     }
                     Err(error) => {
@@ -68,7 +78,7 @@ impl AppService {
                     }
                 }
             } else {
-                let message = "no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)";
+                let message = "no se encontró la carpeta de configuración del usuario (LOCALAPPDATA)";
                 warn!("{}", message);
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -80,11 +90,30 @@ impl AppService {
         Ok(self.storage_paths.as_ref().unwrap().as_ref())
     }
 
+    pub fn text(&mut self, key: &str) -> String {
+        if let Some(resource_manager) = &self.resource_manager {
+            resource_manager.text(key)
+        } else {
+            let resource_manager = ResourceManager::new(self.lang.as_ref());
+            let result = resource_manager.text(key);
+            self.resource_manager = Some(resource_manager);
+            result
+        }
+    }
+
+    pub fn resource_manager(&mut self) -> &ResourceManager {
+        if self.resource_manager.is_none() {
+            let resource_manager = ResourceManager::new(self.lang.as_ref());
+            self.resource_manager = Some(resource_manager);
+        }
+        self.resource_manager.as_ref().unwrap()
+    }
+
     /// Main application entry point
     ///
     /// Load the image viewer with the specified file.
     pub fn run(image_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        let mut app_service = AppService::new(true);
+        let mut app_service = AppService::new(true, "es".to_string());
 
         // Get folder listing first (doesn't need database)
         let file_info = FileInfo::from_path(image_path).map_err(|error| {
@@ -98,35 +127,55 @@ impl AppService {
 
         // Get database and image info first
         let database = app_service.database();
-        let image_info = database.get_by_path(&file_info);
+        let option_info = database.get_by_path(&file_info);
 
         // Get storage paths
         let storage_paths = app_service.storage_paths()?;
 
-        let thumbnail_path = if let Some(ref info) = image_info {
-            Some(storage_paths.cache().thumbnail_path(&info.hash))
+        // Show window using Display (without image initially) - UI appears immediately!
+        let mut display = crate::display::Display::default();
+        let handle = display.show_window()?;
+        let (preview_width, preview_height) = handle.preview_dimensions();
+        
+        // Get the sender for background thread to send images
+        let image_sender = handle.image_sender().expect("image sender should be available");
+
+        // Load image in background thread
+        let file_info_clone = file_info.clone();
+        let cache_path = storage_paths.cache().path().to_path_buf();
+        let option_info_clone = option_info.clone();
+
+        thread::spawn(move || {
+            let image: RgbaImage;
+            let _image_info = match option_info_clone {
+                Some(info) => {
+                    // Load preview from cache
+                    let cache = crate::storage::Cache(cache_path);
+                    image = cache.preview(&info, preview_width, preview_height, None);
+                    info
+                }
+                None => {
+                    // Load full image from file
+                    let (loaded_image, bytes) = file_info_clone.load_image().unwrap();
+                    let image_info = ImageInfo::from_file_n_data(file_info_clone, &bytes).unwrap();
+                    image = loaded_image;
+                    image_info
+                }
+            };
+            // Send image to UI thread via channel + PostMessage
+            let _ = image_sender.send(image);
+        });
+
+        // Print info while image loads (non-blocking)
+        if let Some(ref info) = option_info {
+            print_image_info(info, &folder_images, storage_paths);
         } else {
-            None
-        };
-
-        // Show window
-        crate::window::Window::show(
-            image_path,
-            crate::window::WindowConfig {
-                title: file_info.name().to_string_lossy().to_string(),
-                ..Default::default()
-            },
-        )?;
-
-        // Print info
-        if let Some(ref info) = image_info {
-            print_image_info(
-                info,
-                &folder_images,
-                storage_paths,
-                thumbnail_path.as_deref(),
-            );
+            // If no cached info, print after loading (will be printed when image arrives)
+            // We could also print a "loading..." message here
         }
+
+        // Run the message loop - UI is responsive immediately!
+        handle.run()?;
 
         Ok(())
     }
@@ -136,7 +185,6 @@ fn print_image_info(
     info: &ImageInfo,
     folder_images: &FolderListing,
     storage_paths: &dyn AppStoragePaths,
-    thumbnail_path: Option<&Path>,
 ) {
     println!("Ruta: {:?}", info.file.path());
     println!("Carpeta: {:?}", info.file.folder());
@@ -147,7 +195,6 @@ fn print_image_info(
     println!("Tipo MIME: {}", info.mime_type);
     println!("Base de datos: {:?}", storage_paths.database());
     println!("Caché: {:?}", storage_paths.cache().path());
-    println!("Ruta de miniatura: {:?}", thumbnail_path);
     println!("Archivos de la carpeta:");
     println!(
         "Orden: {}",

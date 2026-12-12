@@ -9,9 +9,11 @@
 //! 3. GDI/GDI+ (fallback, works everywhere)
 
 use crate::renderer::{Renderer, RendererFactory};
-use crate::window::WindowConfig;
-use std::path::Path;
-use windows::Win32::Foundation::HWND;
+use crate::window::{Window, WindowConfig};
+use image::RgbaImage;
+use log::debug;
+use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::Result;
 
 /// Display backend type
@@ -46,6 +48,66 @@ impl Default for DisplayConfig {
     }
 }
 
+/// Handle returned by show_window() for async image loading
+pub struct DisplayHandle {
+    window: Window,
+    renderer: Arc<Mutex<Option<Box<dyn Renderer>>>>,
+    preview_width: u32,
+    preview_height: u32,
+    image_sender: Option<std::sync::mpsc::Sender<image::RgbaImage>>,
+}
+
+impl DisplayHandle {
+    /// Get the preview dimensions for loading the appropriate image size
+    pub fn preview_dimensions(&self) -> (u32, u32) {
+        (self.preview_width, self.preview_height)
+    }
+
+    /// Get the sender for background image loading
+    pub fn image_sender(&self) -> Option<std::sync::mpsc::Sender<image::RgbaImage>> {
+        self.image_sender.clone()
+    }
+
+    /// Set the image to display (can be called from any thread)
+    pub fn set_image(&self, image: RgbaImage) -> Result<()> {
+        // Update the renderer with the new image
+        if let Ok(mut renderer_guard) = self.renderer.lock() {
+            if let Some(renderer) = renderer_guard.as_mut() {
+                renderer.update_image(image)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Send image from background thread (posts WM_IMAGE_LOADED message)
+    pub fn send_image(&self, image: RgbaImage) -> Result<()> {
+        if let Some(sender) = &self.image_sender {
+            sender.send(image).map_err(|_| {
+                windows::core::Error::new(
+                    windows::core::HRESULT(0x80004005u32 as i32),
+                    "Failed to send image to UI thread",
+                )
+            })?;
+            
+            // Post message to wake up the message loop
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    self.window.hwnd(),
+                    crate::window::win32::WM_IMAGE_LOADED,
+                    WPARAM(0),
+                    LPARAM(0),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Run the message loop (blocks until window closes)
+    pub fn run(self) -> Result<()> {
+        self.window.run()
+    }
+}
+
 /// High-level display manager with automatic renderer fallback
 pub struct Display {
     config: DisplayConfig,
@@ -71,55 +133,73 @@ impl Display {
         Self::new(DisplayConfig::default())
     }
 
-    /// Show an image in a window with automatic renderer selection
-    pub fn show_image(&mut self, image_path: &Path) -> Result<()> {
-        // Load image
-        let image = image::open(image_path)
-            .map_err(|error| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("no se pudo decodificar '{}': {error}", image_path.display()),
-                )
-            })?
-            .into_rgba8();
-
+    /// Show the preview window without an image, returns a handle for async image loading
+    /// and the preview dimensions for loading the appropriate image size.
+    pub fn show_window(&mut self) -> Result<DisplayHandle> {
+        // Create a channel for background image loading
+        let (tx, rx) = std::sync::mpsc::channel();
+        
         // Initialize DPI awareness
         crate::window::dpi::init_per_monitor_dpi_awareness_v2()?;
 
-        // Create window
-        let (hwnd, app_window) =
-            crate::window::win32::create_window(&self.config.window, image.clone())?;
+        // Create window first (without image) with the receiver
+        let mut window = crate::window::Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
+
+        // Get window size and DPI for renderer creation
+        let (width, height) = crate::window::win32::client_size(window.hwnd())?;
+        let dpi = crate::window::dpi::get_dpi_for_window(window.hwnd());
+
+        // Calculate preview dimensions (with margins)
+        let scale = 96.0 / dpi.max(1) as f32;
+        let width_dip = width as f32 * scale;
+        let height_dip = height as f32 * scale;
+
+        // Use the same margins as the renderer (IMAGE_MARGIN_DIP = 80.0)
+        const IMAGE_MARGIN_DIP: f32 = 80.0;
+        let available_width = (width_dip - IMAGE_MARGIN_DIP * 2.0).max(1.0);
+        let available_height = (height_dip - IMAGE_MARGIN_DIP * 2.0).max(1.0);
+
+        let preview_width = (available_width / scale).round() as u32;
+        let preview_height = (available_height / scale).round() as u32;
+
+        // Create a placeholder image for initial renderer setup
+        let placeholder_image = RgbaImage::new(1, 1);
 
         // Try to create renderer with fallback
-        let (width, height) = crate::window::win32::client_size(hwnd)?;
-        let dpi = crate::window::dpi::get_dpi_for_window(hwnd);
-
-        self.renderer = Self::create_renderer_with_fallback(
+        let renderer = Self::create_renderer_with_fallback(
             &self.config,
-            hwnd,
+            window.hwnd(),
             width.max(1),
             height.max(1),
             dpi,
-            image,
+            placeholder_image,
         )?;
 
         // Determine which backend was used
         self.backend_used = Some(self.detect_backend());
 
-        println!("Display: Usando backend: {:?}", self.backend_used.unwrap());
+        debug!("Display: Usando backend: {:?}", self.backend_used.unwrap());
+
+        // Wrap renderer in Arc<Mutex> for thread-safe access
+        let renderer = Arc::new(Mutex::new(renderer));
 
         // Show window
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                hwnd,
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED,
-            );
-        }
+        window.display_image(RgbaImage::new(1, 1))?;
 
-        // Run message loop
-        crate::window::message_loop::run_message_loop(hwnd, app_window)?;
+        Ok(DisplayHandle {
+            window,
+            renderer,
+            preview_width,
+            preview_height,
+            image_sender: Some(tx),
+        })
+    }
 
-        Ok(())
+    /// Show an image in a window with automatic renderer selection (legacy method)
+    pub fn show_image(&mut self, image: RgbaImage) -> Result<()> {
+        let handle = self.show_window()?;
+        handle.set_image(image)?;
+        handle.run()
     }
 
     /// Create renderer with automatic fallback
@@ -129,7 +209,7 @@ impl Display {
         width: u32,
         height: u32,
         dpi: u32,
-        image: image::RgbaImage,
+        image: RgbaImage,
     ) -> Result<Option<Box<dyn Renderer>>> {
         if config.force_software {
             println!("Display: Forzando renderizado por software (GDI)");
@@ -257,6 +337,16 @@ impl Renderer for GdiRenderer {
             "GdiRenderer: Renderizando frame ({}x{})",
             self.width, self.height
         );
+        Ok(())
+    }
+
+    fn update_image(&mut self, image: RgbaImage) -> Result<()> {
+        println!(
+            "GdiRenderer: Actualizando imagen ({}x{})",
+            image.width(),
+            image.height()
+        );
+        self.image = image;
         Ok(())
     }
 

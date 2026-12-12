@@ -22,12 +22,15 @@ use windows::{
                 SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE,
                 WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
                 WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
-                WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+                WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
     core::{Error, HSTRING, w},
 };
+
+/// Custom message for background image loading completion
+pub const WM_IMAGE_LOADED: u32 = WM_USER + 1;
 
 /// Application window state
 pub struct AppWindow {
@@ -41,6 +44,8 @@ pub struct AppWindow {
     pub last_reported_size: Option<(u32, u32, u32)>,
     pub failure: Option<String>,
     pub config: super::WindowConfig,
+    /// Channel receiver for background image loading
+    pub image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
 }
 
 impl AppWindow {
@@ -56,6 +61,14 @@ impl AppWindow {
         }
         if self.visible {
             self.report_size(width, height);
+        }
+        Ok(())
+    }
+
+    /// Update the displayed image
+    pub fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.update_image(image)?;
         }
         Ok(())
     }
@@ -91,6 +104,7 @@ impl AppWindow {
 pub fn create_window(
     config: &super::WindowConfig,
     image: image::RgbaImage,
+    image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
 ) -> windows::core::Result<(HWND, AppWindow)> {
     unsafe {
         let module = GetModuleHandleW(None)?;
@@ -123,6 +137,7 @@ pub fn create_window(
             last_reported_size: None,
             failure: None,
             config: config.clone(),
+            image_receiver,
         });
         let state_ptr = (&mut *state as *mut AppWindow).cast::<c_void>();
         let window_title = HSTRING::from(&config.title);
@@ -185,6 +200,19 @@ unsafe extern "system" fn window_proc(
         }
 
         match message {
+            WM_IMAGE_LOADED => {
+                let state = &mut *state_ptr;
+                if let Some(receiver) = state.image_receiver.take() {
+                    if let Ok(image) = receiver.try_recv() {
+                        if let Some(renderer) = state.renderer.as_mut()
+                            && let Err(error) = renderer.update_image(image)
+                        {
+                            state.record_failure(error);
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
             WM_NCCALCSIZE => LRESULT(0),
             WM_NCHITTEST => {
                 if let Some(hit) = hit_test::hit_test(hwnd, &*state_ptr, lparam) {
