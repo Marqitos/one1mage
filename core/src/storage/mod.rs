@@ -16,7 +16,7 @@ pub trait AppStoragePaths {
     /// Get cache directory
     fn cache(&self) -> Cache;
     /// Get app data directory, if available
-    fn app_data_dir(&self) -> Option<&Path>;
+    fn data_dir(&self) -> Option<&Path>;
 }
 
 impl Cache {
@@ -26,14 +26,15 @@ impl Cache {
     }
 
     /// Get thumbnail path for a hash (uses sharding: first 2 chars / thumb / rest)
-    pub fn thumbnail_path(&self, hash: &crate::SHA256) -> PathBuf {
-        self.0.join(hash.first()).join("thumb").join(hash.last())
+    pub fn thumbnail_path(cache_dir: &PathBuf, hash: &crate::SHA256) -> PathBuf {
+        cache_dir.join(hash.first()).join("thumb").join(hash.last())
     }
 
     /// Get thumbnail for a hash
     pub fn thumbnail(&self, hash: &crate::SHA256) -> Option<File> {
-        let path = self.thumbnail_path(hash);
-        if path.exists() && path.is_file() {
+        let path = Cache::thumbnail_path(&self.0, hash);
+        if path.exists() &&
+           path.is_file() {
             match File::open(&path) {
                 Ok(file) => Some(file),
                 Err(error) => {
@@ -43,7 +44,12 @@ impl Cache {
             }
         } else {
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).ok();
+                match std::fs::create_dir_all(parent) {
+                    Ok(_) => (),
+                    Err(error) => {
+                        error!("Error al crear la estructura de cache de archivos: {}", error);
+                    }
+                };
             } else {
                 warn!("no se pudo determinar la carpeta de la miniatura");
             }

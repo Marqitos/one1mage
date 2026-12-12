@@ -15,9 +15,10 @@ use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
 use image::RgbaImage;
-use log::{info, warn};
-use std::path::Path;
+use log::{error, info, warn};
+use std::path::{Path, PathBuf};
 use std::thread;
+use crate::storage::null::NullStoragePaths;
 
 /// Stores singletons for use throughout the application
 pub struct AppService {
@@ -50,44 +51,49 @@ impl AppService {
     pub fn database(&mut self) -> &dyn ImageDatabase {
         if self.database.is_none() {
             let storage = self
-                .storage_paths()
-                .expect("storage_paths must be initialized");
+                .storage_paths();
             self.database = Some(storage.database());
         }
 
         self.database.as_deref().unwrap()
     }
 
-    pub fn storage_paths(&mut self) -> Result<&dyn AppStoragePaths, Box<dyn std::error::Error>> {
-        if self.storage_paths.is_none() {
-            if let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
-                match FileStoragePaths::new(&local_app_data, self.create_storage) {
-                    Ok(storage_paths) => {
-                        info!("Usando la carpeta `local app data`: {}", storage_paths);
-                        self.storage_paths = Some(Box::new(storage_paths));
-                    }
-                    Err(error) => {
-                        warn!(
-                            "no se ha podido crear la carpeta de configuración: {}",
-                            error
-                        );
-                        return Err(Box::new(std::io::Error::new(
-                            std::io::ErrorKind::PermissionDenied,
-                            error,
-                        )));
-                    }
+    pub fn storage_paths(&mut self) -> &dyn AppStoragePaths {
+        if self.storage_paths.is_none() &&
+            let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
+            match FileStoragePaths::new(&local_app_data, self.create_storage) {
+                Ok(storage_paths) => {
+                    info!("Configuración en la carpeta `local app data`: {}", storage_paths);
+                    self.storage_paths = Some(Box::new(storage_paths));
                 }
-            } else {
-                let message = "no se encontró la carpeta de configuración del usuario (LOCALAPPDATA)";
-                warn!("{}", message);
-                return Err(Box::new(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    message,
-                )));
+                Err(error) => {
+                    warn!(
+                        "no se ha podido crear la carpeta de configuración: {}",
+                        error
+                    );
+                }
             }
         }
+        if self.storage_paths.is_none() &&
+            let Some(program_data) = FileStoragePaths::program_data_dir() {
+            match FileStoragePaths::new(&program_data, self.create_storage) {
+                Ok(storage_paths) => {
+                    info!("Configuración en la carpeta `program data`: {}", storage_paths);
+                    self.storage_paths = Some(Box::new(storage_paths));
+                }
+                Err(error) => {
+                    warn!(
+                        "no se ha podido crear la carpeta de configuración: {}",
+                        error
+                    );
+                }
+            }
+        }
+        if self.storage_paths.is_none() {
+            self.storage_paths = Some(Box::new(NullStoragePaths::new()));
+        }
 
-        Ok(self.storage_paths.as_ref().unwrap().as_ref())
+        self.storage_paths.as_ref().unwrap().as_ref()
     }
 
     pub fn text(&mut self, key: &str) -> String {
@@ -113,24 +119,15 @@ impl AppService {
     ///
     /// Load the image viewer with the specified file.
     pub fn run(image_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        let mut app_service = AppService::new(true, "es".to_string());
 
-        // Get folder listing first (doesn't need database)
+        // Get folder info first (doesn't need database)
         let file_info = FileInfo::from_path(image_path).map_err(|error| {
-            format!(
+            error!(
                 "no se pudo inspeccionar '{}': {error}",
                 image_path.display()
-            )
+            );
+            error
         })?;
-
-        let folder_images = FolderListing::from_file_info(&file_info)?;
-
-        // Get database and image info first
-        let database = app_service.database();
-        let option_info = database.get_by_path(&file_info);
-
-        // Get storage paths
-        let storage_paths = app_service.storage_paths()?;
 
         // Show window using Display (without image initially) - UI appears immediately!
         let mut display = crate::display::Display::default();
@@ -141,13 +138,24 @@ impl AppService {
         let image_sender = handle.image_sender().expect("image sender should be available");
 
         // Load image in background thread
-        let file_info_clone = file_info.clone();
-        let cache_path = storage_paths.cache().path().to_path_buf();
-        let option_info_clone = option_info.clone();
+        let bg_file_info = file_info.clone();
 
         thread::spawn(move || {
+            let mut app_service = AppService::new(true, "es".to_string());
+            // Get storage paths
+            let cache_path: PathBuf;
+            {
+                let storage_paths = app_service.storage_paths();
+                cache_path = storage_paths.cache().path().to_path_buf();
+            }
+            // Get database
+            let database = app_service.database();
+
+            // Get database and image info first
+            let option_info = database.get_by_path(&bg_file_info);
+
             let image: RgbaImage;
-            let _image_info = match option_info_clone {
+            let _image_info = match option_info {
                 Some(info) => {
                     // Load preview from cache
                     let cache = crate::storage::Cache(cache_path);
@@ -156,16 +164,20 @@ impl AppService {
                 }
                 None => {
                     // Load full image from file
-                    let (loaded_image, bytes) = file_info_clone.load_image().unwrap();
-                    let image_info = ImageInfo::from_file_n_data(file_info_clone, &bytes).unwrap();
+                    let (loaded_image, bytes) = bg_file_info.load_image().unwrap();
+                    let image_info = ImageInfo::from_file_n_data(bg_file_info, &bytes).unwrap();
                     image = loaded_image;
                     image_info
                 }
             };
             // Send image to UI thread via channel + PostMessage
             let _ = image_sender.send(image);
+
+            let folder_images = FolderListing::from_file_info(&file_info);
+
         });
 
+        /*
         // Print info while image loads (non-blocking)
         if let Some(ref info) = option_info {
             print_image_info(info, &folder_images, storage_paths);
@@ -173,6 +185,7 @@ impl AppService {
             // If no cached info, print after loading (will be printed when image arrives)
             // We could also print a "loading..." message here
         }
+         */
 
         // Run the message loop - UI is responsive immediately!
         handle.run()?;

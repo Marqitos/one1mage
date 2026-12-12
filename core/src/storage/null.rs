@@ -9,6 +9,14 @@ pub struct NullStoragePaths {
     database: Option<Box<dyn ImageDatabase>>,
 }
 
+impl NullStoragePaths {
+    pub fn new() -> Self {
+        Self {
+            database: None,
+        }
+    }
+}
+
 impl Display for NullStoragePaths {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "NullStoragePaths")
@@ -33,7 +41,7 @@ impl AppStoragePaths for NullStoragePaths {
     }
 
     /// Get app data directory
-    fn app_data_dir(&self) -> Option<&Path> {
+    fn data_dir(&self) -> Option<&Path> {
         None
     }
 }
