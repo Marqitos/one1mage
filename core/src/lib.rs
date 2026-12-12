@@ -11,8 +11,6 @@
 //! - `shell` - Integración con Windows Shell (orden del Explorador)
 //! - `window` - Gestión de ventana Win32 con DPI awareness
 
-extern crate core;
-
 pub mod app;
 pub mod database;
 pub mod display;

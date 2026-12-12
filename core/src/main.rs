@@ -5,14 +5,13 @@
 use log::{LevelFilter, error};
 use one1mage::app;
 use simplelog::{
-    ColorChoice, CombinedLogger, Config, SharedLogger, SimpleLogger, TermLogger, TerminalMode,
+    ColorChoice, CombinedLogger, Config, SharedLogger, TermLogger, TerminalMode,
 };
 use std::env::ArgsOs;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
     let logs: Vec<Box<dyn SharedLogger>> = vec![
-        SimpleLogger::new(LevelFilter::Info, Config::default()),
         TermLogger::new(
             LevelFilter::Info,
             Config::default(),
@@ -25,7 +24,12 @@ fn main() -> ExitCode {
     }
 
     let mut args: ArgsOs = env::args_os();
-    let program: OsString = args.next().unwrap_or_else(|| OsString::from("One1mage"));
+    let _program: OsString = args.next()
+        .unwrap_or_else(|| OsString::from("1mageViewer"));
+    let image_path = args.next()
+        .unwrap_or_else(|| OsString::from(
+            "C:\\Users\\marco\\Repositorios\\One1mage\\core\\tests\\fixtures\\blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg"));
+
     /*
     let Some(image_path) = args.next() else {
         println!(
@@ -35,10 +39,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     */
-
-    let path = PathBuf::from(
-        "C:\\Users\\marco\\Repositorios\\One1mage\\core\\tests\\fixtures\\blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg",
-    );
+    let path = PathBuf::from(image_path);
 
     match app::AppService::run(&path) {
         Ok(()) => ExitCode::SUCCESS,
