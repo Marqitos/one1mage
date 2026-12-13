@@ -8,6 +8,7 @@
 //! 2. Direct2D 1.1 without DirectComposition (good performance)
 //! 3. GDI/GDI+ (fallback, works everywhere)
 
+use crate::DisplayRendererFactory;
 use crate::renderer::Renderer;
 use crate::window::{Window, WindowConfig};
 use image::RgbaImage;
@@ -15,7 +16,6 @@ use log::debug;
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::Result;
-use crate::DisplayRendererFactory;
 
 pub mod renderer_factory;
 
@@ -91,7 +91,7 @@ impl DisplayHandle {
                     "Failed to send image to UI thread",
                 )
             })?;
-            
+
             // Post message to wake up the message loop
             unsafe {
                 windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -139,12 +139,13 @@ impl Display {
     pub fn show_window(&mut self) -> Result<DisplayHandle> {
         // Create a channel for background image loading
         let (tx, rx) = std::sync::mpsc::channel();
-        
+
         // Initialize DPI awareness
         crate::window::dpi::init_per_monitor_dpi_awareness_v2()?;
 
         // Create window first (without image) with the receiver
-        let mut window = crate::window::Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
+        let mut window =
+            crate::window::Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
 
         // Get window size and DPI for renderer creation
         let (width, height) = crate::window::win32::client_size(window.hwnd())?;

@@ -34,7 +34,12 @@ impl AppConfig {
     }
 
     /// Create a new configuration with custom storage path
-    pub fn with_custom_storage(create_storage: bool, lang: String, log_level: log::LevelFilter, custom_path: PathBuf) -> Self {
+    pub fn with_custom_storage(
+        create_storage: bool,
+        lang: String,
+        log_level: log::LevelFilter,
+        custom_path: PathBuf,
+    ) -> Self {
         Self {
             create_storage,
             lang,
@@ -47,7 +52,7 @@ impl AppConfig {
     pub fn lang(&self) -> &str {
         &self.lang
     }
-    
+
     /// Get the log level filter
     pub fn log_level(&self) -> &log::LevelFilter {
         &self.log_level
@@ -71,7 +76,6 @@ impl Default for AppConfig {
 }
 
 impl ConfigPath {
-
     pub fn new(custom: PathBuf) -> Self {
         Self {
             local_user: false,

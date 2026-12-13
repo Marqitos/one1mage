@@ -44,6 +44,9 @@ pub trait ImageDatabase: Send + Sync + Debug + Any {
 
     /// Downcast to Any for type checking
     fn as_any(&self) -> &dyn Any;
+
+    /// Clone the database as a boxed trait object
+    fn clone_box(&self) -> Box<dyn ImageDatabase>;
 }
 
 /// Open a database connection, falling back to null implementation on failure

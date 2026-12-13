@@ -1,13 +1,12 @@
+use crate::app::AppRunner;
+use crate::app::app_config::AppConfig;
+use crate::app::viewer::Viewer;
 use std::env::ArgsOs;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use crate::app::app_config::AppConfig;
-use crate::app::AppRunner;
-use crate::app::viewer::Viewer;
 
-pub fn parse(args: &mut ArgsOs) -> Box<dyn AppRunner>{
-    let program: OsString = args.next()
-        .unwrap_or_else(|| OsString::from("1mageViewer"));
+pub fn parse(args: &mut ArgsOs) -> Box<dyn AppRunner> {
+    let program: OsString = args.next().unwrap_or_else(|| OsString::from("1mageViewer"));
 
     // TODO: Ruta de prueba, eliminar !!
     let image_path = args.next()
@@ -28,7 +27,5 @@ pub fn parse(args: &mut ArgsOs) -> Box<dyn AppRunner>{
     let config = AppConfig::default();
 
     // TODO: Escoger tipo de AppRunner
-    Box::new(
-        Viewer::new(program, config, path)
-    )
+    Box::new(Viewer::new(program, config, path))
 }

@@ -1,12 +1,12 @@
+use crate::FileInfo;
+use crate::app::AppRunner;
+use crate::app::app_config::AppConfig;
+use crate::app::background_loader::BackgroundImageLoader;
+use crate::display::Display;
+use log::error;
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use log::error;
-use crate::app::app_config::AppConfig;
-use crate::app::AppRunner;
-use crate::app::background_loader::BackgroundImageLoader;
-use crate::display::Display;
-use crate::FileInfo;
 
 pub struct Viewer {
     config: AppConfig,
@@ -16,7 +16,11 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(program: OsString, config: AppConfig, path: PathBuf) -> Self {
-        Self { config, path, program }
+        Self {
+            config,
+            path,
+            program,
+        }
     }
 }
 
@@ -32,10 +36,7 @@ impl AppRunner for Viewer {
         // Get folder info first
         // - doesn't need database
         let file_info = FileInfo::from_path(&self.path).map_err(|error| {
-            error!(
-                "no se pudo inspeccionar '{}': {error}",
-                self.path.display()
-            );
+            error!("no se pudo inspeccionar '{}': {error}", self.path.display());
             error
         })?;
 
@@ -47,7 +48,9 @@ impl AppRunner for Viewer {
 
         // Get the sender for background thread to send data
         // - images, folder listing
-        let image_sender = handle.image_sender().expect("image sender should be available");
+        let image_sender = handle
+            .image_sender()
+            .expect("image sender should be available");
 
         // Create background image loader
         let background_loader = BackgroundImageLoader::new(&self.config);

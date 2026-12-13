@@ -1,12 +1,12 @@
 //! Renderer factory for creating renderers with fallback support
 
-use crate::renderer::{Renderer, RendererFactory as RendererFactoryTrait};
-use crate::display::GdiRenderer;
 use crate::display::DisplayBackend;
 use crate::display::DisplayConfig;
+use crate::display::GdiRenderer;
+use crate::renderer::{Renderer, RendererFactory as RendererFactoryTrait};
+use image::RgbaImage;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
-use image::RgbaImage;
 
 /// Factory for creating renderers with automatic fallback
 pub struct DisplayRendererFactory;
@@ -23,9 +23,7 @@ impl DisplayRendererFactory {
     ) -> Result<Box<dyn Renderer>> {
         if config.force_software {
             println!("Display: Forzando renderizado por software (GDI)");
-            return Ok(Box::new(GdiRenderer::new(
-                hwnd, width, height, dpi, image,
-            )?));
+            return Ok(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?));
         }
 
         // Try Direct2D with Composition first
@@ -63,9 +61,7 @@ impl DisplayRendererFactory {
 
         // Fallback to GDI
         println!("Display: Usando fallback GDI/GDI+");
-        Ok(Box::new(GdiRenderer::new(
-            hwnd, width, height, dpi, image,
-        )?))
+        Ok(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?))
     }
 
     /// Detect which backend would be used based on configuration

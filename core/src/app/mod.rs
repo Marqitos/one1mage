@@ -6,21 +6,21 @@
 //! - Database integration
 //! - Folder listing and navigation
 
-pub mod resource_manager;
 pub mod app_config;
-pub mod viewer;
 mod background_loader;
+pub mod resource_manager;
+pub mod viewer;
 
-use std::ffi::OsString;
 use crate::ImageDatabase;
+use crate::app::app_config::{AppConfig, ConfigPath};
 use crate::app::resource_manager::ResourceManager;
 use crate::files::FolderListing;
 use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
-use log::{info, warn};
-use crate::app::app_config::{AppConfig, ConfigPath};
 use crate::storage::null::NullStoragePaths;
+use log::{info, warn};
+use std::ffi::OsString;
 
 pub trait AppRunner {
     fn config(&self) -> &AppConfig;
@@ -61,8 +61,7 @@ impl AppService {
 
     pub fn database(&mut self) -> &dyn ImageDatabase {
         if self.database.is_none() {
-            let storage = self
-                .storage();
+            let storage = self.storage();
             self.database = Some(storage.database());
         }
 
@@ -70,11 +69,15 @@ impl AppService {
     }
 
     pub fn storage(&mut self) -> &dyn AppStoragePaths {
-        if self.storage.is_none() &&
-            let Some(custom_path) = self.config_path.custom() {
+        if self.storage.is_none()
+            && let Some(custom_path) = self.config_path.custom()
+        {
             match FileStoragePaths::new(&custom_path, self.create_storage) {
                 Ok(storage_paths) => {
-                    info!("Configuración en la carpeta personalizada: {}", storage_paths);
+                    info!(
+                        "Configuración en la carpeta personalizada: {}",
+                        storage_paths
+                    );
                     self.storage = Some(Box::new(storage_paths));
                 }
                 Err(error) => {
@@ -84,14 +87,17 @@ impl AppService {
                     );
                 }
             }
-            
         }
-        if self.storage.is_none() &&
-            self.config_path.local_user() &&
-            let Some(local_app_data) = FileStoragePaths::local_app_data_dir() {
+        if self.storage.is_none()
+            && self.config_path.local_user()
+            && let Some(local_app_data) = FileStoragePaths::local_app_data_dir()
+        {
             match FileStoragePaths::new(&local_app_data, self.create_storage) {
                 Ok(storage_paths) => {
-                    info!("Configuración en la carpeta `local app data`: {}", storage_paths);
+                    info!(
+                        "Configuración en la carpeta `local app data`: {}",
+                        storage_paths
+                    );
                     self.storage = Some(Box::new(storage_paths));
                 }
                 Err(error) => {
@@ -102,12 +108,16 @@ impl AppService {
                 }
             }
         }
-        if self.storage.is_none() &&
-            self.config_path.machine() &&
-            let Some(program_data) = FileStoragePaths::program_data_dir() {
+        if self.storage.is_none()
+            && self.config_path.machine()
+            && let Some(program_data) = FileStoragePaths::program_data_dir()
+        {
             match FileStoragePaths::new(&program_data, self.create_storage) {
                 Ok(storage_paths) => {
-                    info!("Configuración en la carpeta `program data`: {}", storage_paths);
+                    info!(
+                        "Configuración en la carpeta `program data`: {}",
+                        storage_paths
+                    );
                     self.storage = Some(Box::new(storage_paths));
                 }
                 Err(error) => {

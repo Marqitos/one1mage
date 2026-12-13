@@ -44,8 +44,8 @@ impl MimeType {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
     use crate::MimeType;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn supported_image_extensions_are_case_insensitive() {
@@ -87,5 +87,4 @@ mod tests {
             assert_eq!(MimeType::image_mime_type_for_extension(path), None);
         }
     }
-
 }

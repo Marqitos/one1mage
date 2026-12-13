@@ -11,9 +11,7 @@ pub struct NullStoragePaths {
 
 impl NullStoragePaths {
     pub fn new() -> Self {
-        Self {
-            database: None,
-        }
+        Self { database: None }
     }
 }
 

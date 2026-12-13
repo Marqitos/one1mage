@@ -8,6 +8,7 @@ pub struct ResourceManager {
 }
 
 impl ResourceManager {
+    /// Create a new instance of ResourceManages
     pub fn new(lang: &str) -> Self {
         let fallback = load_lang(EN_JSON);
 
@@ -17,7 +18,11 @@ impl ResourceManager {
             _ => (fallback.clone(), "en".to_string()),
         };
 
-        Self { current, fallback, lang }
+        Self {
+            current,
+            fallback,
+            lang,
+        }
     }
     /// Get localized text for a key
     pub fn text(&self, key: &str) -> String {
@@ -33,13 +38,15 @@ impl ResourceManager {
     }
     pub fn list_languages() -> HashMap<String, String> {
         let mut langs: HashMap<String, String> = HashMap::new();
-        { // Spanish
+        {
+            // Spanish
             let es = load_lang(ES_JSON);
             if let Some(display_name) = es.get("display_name") {
                 langs.insert("es".to_string(), display_name.clone());
             }
         }
-        { // English
+        {
+            // English
             let en = load_lang(EN_JSON);
             if let Some(display_name) = en.get("display_name") {
                 langs.insert("en".to_string(), display_name.clone());

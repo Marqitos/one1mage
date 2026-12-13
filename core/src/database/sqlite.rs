@@ -196,6 +196,12 @@ impl ImageDatabase for SqliteImageDatabase {
     fn as_any(&self) -> &dyn Any {
         self
     }
+
+    fn clone_box(&self) -> Box<dyn ImageDatabase> {
+        // For SQLite, we can't easily clone the connection, so we create a new connection
+        // to the same database file
+        Box::new(SqliteImageDatabase::open(std::path::Path::new(&self.path)).unwrap())
+    }
 }
 
 impl Display for SqliteImageDatabase {

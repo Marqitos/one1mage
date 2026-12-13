@@ -26,8 +26,8 @@ pub mod window;
 
 // Re-export commonly used types
 pub use database::{ImageDatabase, open_database};
-pub use display::{Display, DisplayBackend, DisplayConfig};
 pub use display::renderer_factory::DisplayRendererFactory;
+pub use display::{Display, DisplayBackend, DisplayConfig};
 pub use files::{FileInfo, FolderInfo, FolderListing};
 pub use hash::SHA256;
 pub use mime_type::MimeType;

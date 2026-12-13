@@ -76,6 +76,10 @@ impl ImageDatabase for InMemoryImageDatabase {
     fn as_any(&self) -> &dyn Any {
         self
     }
+
+    fn clone_box(&self) -> Box<dyn ImageDatabase> {
+        Box::new(self.clone())
+    }
 }
 
 impl Display for InMemoryImageDatabase {

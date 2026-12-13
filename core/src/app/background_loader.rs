@@ -44,7 +44,12 @@ impl BackgroundImageLoader {
                 Some(image_info) => {
                     // Load preview from cache
                     debug!("Cargando imagen desde caché");
-                    let image = service.storage().cache().preview(&image_info, preview_width, preview_height, None);
+                    let image = service.storage().cache().preview(
+                        &image_info,
+                        preview_width,
+                        preview_height,
+                        None,
+                    );
                     // Send image to UI thread via channel
                     let _ = sender.send(image);
                     image_info

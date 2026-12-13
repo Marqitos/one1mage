@@ -3,13 +3,11 @@
 //! Entry point for the application.
 
 use log::error;
-use simplelog::{
-    ColorChoice, CombinedLogger, Config, SharedLogger, TermLogger, TerminalMode,
-};
-use std::env::ArgsOs;
-use std::{env, process::ExitCode};
 use one1mage::app::app_config::AppConfig;
 use one1mage::cli::parse;
+use simplelog::{ColorChoice, CombinedLogger, Config, SharedLogger, TermLogger, TerminalMode};
+use std::env::ArgsOs;
+use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     let mut args: ArgsOs = env::args_os();

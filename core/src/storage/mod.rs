@@ -34,8 +34,7 @@ impl Cache {
     /// Get thumbnail for a hash
     pub fn thumbnail(&self, hash: &crate::SHA256) -> Option<File> {
         let path = Cache::thumbnail_path(&self.0, hash);
-        if path.exists() &&
-           path.is_file() {
+        if path.exists() && path.is_file() {
             match File::open(&path) {
                 Ok(file) => Some(file),
                 Err(error) => {
@@ -48,7 +47,10 @@ impl Cache {
                 match std::fs::create_dir_all(parent) {
                     Ok(_) => (),
                     Err(error) => {
-                        error!("Error al crear la estructura de cache de archivos: {}", error);
+                        error!(
+                            "Error al crear la estructura de cache de archivos: {}",
+                            error
+                        );
                     }
                 };
             } else {
