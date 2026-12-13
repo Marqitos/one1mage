@@ -8,13 +8,16 @@
 //! 2. Direct2D 1.1 without DirectComposition (good performance)
 //! 3. GDI/GDI+ (fallback, works everywhere)
 
-use crate::renderer::{Renderer, RendererFactory};
+use crate::renderer::Renderer;
 use crate::window::{Window, WindowConfig};
 use image::RgbaImage;
 use log::debug;
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::Result;
+use crate::DisplayRendererFactory;
+
+pub mod renderer_factory;
 
 /// Display backend type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +114,6 @@ impl DisplayHandle {
 /// High-level display manager with automatic renderer fallback
 pub struct Display {
     config: DisplayConfig,
-    renderer: Option<Box<dyn Renderer>>,
     backend_used: Option<DisplayBackend>,
 }
 
@@ -123,7 +125,6 @@ impl Display {
 
         Self {
             config,
-            renderer: None,
             backend_used: None,
         }
     }
@@ -165,8 +166,8 @@ impl Display {
         // Create a placeholder image for initial renderer setup
         let placeholder_image = RgbaImage::new(1, 1);
 
-        // Try to create renderer with fallback
-        let renderer = Self::create_renderer_with_fallback(
+        // Try to create renderer with fallback using the factory
+        let renderer = DisplayRendererFactory::create_with_fallback(
             &self.config,
             window.hwnd(),
             width.max(1),
@@ -176,12 +177,12 @@ impl Display {
         )?;
 
         // Determine which backend was used
-        self.backend_used = Some(self.detect_backend());
+        self.backend_used = Some(DisplayRendererFactory::detect_backend(&self.config));
 
         debug!("Display: Usando backend: {:?}", self.backend_used.unwrap());
 
         // Wrap renderer in Arc<Mutex> for thread-safe access
-        let renderer = Arc::new(Mutex::new(renderer));
+        let renderer = Arc::new(Mutex::new(Some(renderer)));
 
         // Show window
         window.display_image(RgbaImage::new(1, 1))?;
@@ -202,72 +203,6 @@ impl Display {
         handle.run()
     }
 
-    /// Create renderer with automatic fallback
-    fn create_renderer_with_fallback(
-        config: &DisplayConfig,
-        hwnd: HWND,
-        width: u32,
-        height: u32,
-        dpi: u32,
-        image: RgbaImage,
-    ) -> Result<Option<Box<dyn Renderer>>> {
-        if config.force_software {
-            println!("Display: Forzando renderizado por software (GDI)");
-            return Ok(Some(Box::new(GdiRenderer::new(
-                hwnd, width, height, dpi, image,
-            )?)));
-        }
-
-        // Try Direct2D with Composition first
-        if matches!(
-            config.preferred_backend,
-            DisplayBackend::Direct2DComposition
-        ) {
-            println!("Display: Intentando Direct2D con DirectComposition...");
-            if let Ok(renderer) =
-                RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone())
-            {
-                println!("Display: Direct2D con DirectComposition creado exitosamente");
-                return Ok(Some(Box::new(renderer)));
-            }
-            println!(
-                "Display: Direct2D con DirectComposition no disponible, intentando fallback..."
-            );
-        }
-
-        // Try Direct2D without Composition
-        if matches!(
-            config.preferred_backend,
-            DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition
-        ) {
-            println!("Display: Intentando Direct2D sin DirectComposition...");
-            // For now, same as above - in future could create without composition
-            if let Ok(renderer) =
-                RendererFactory::try_create_direct2d(hwnd, width, height, dpi, image.clone())
-            {
-                println!("Display: Direct2D creado exitosamente");
-                return Ok(Some(Box::new(renderer)));
-            }
-            println!("Display: Direct2D no disponible, intentando GDI...");
-        }
-
-        // Fallback to GDI
-        println!("Display: Usando fallback GDI/GDI+");
-        Ok(Some(Box::new(GdiRenderer::new(
-            hwnd, width, height, dpi, image,
-        )?)))
-    }
-
-    fn detect_backend(&self) -> DisplayBackend {
-        // In a real implementation, we'd check the actual renderer type
-        // For now, return based on what we tried
-        if !self.config.force_software {
-            DisplayBackend::Direct2DComposition
-        } else {
-            DisplayBackend::Gdi
-        }
-    }
-
     /// Get the backend that was actually used
     pub fn backend_used(&self) -> Option<DisplayBackend> {
         self.backend_used
@@ -284,7 +219,7 @@ impl Display {
 
 /// GDI/GDI+ software renderer (fallback)
 pub struct GdiRenderer {
-    hwnd: HWND,
+    _hwnd: HWND,
     width: u32,
     height: u32,
     dpi: u32,
@@ -306,7 +241,7 @@ impl GdiRenderer {
             width, height, dpi
         );
         Ok(Self {
-            hwnd,
+            _hwnd: hwnd,
             width,
             height,
             dpi,

@@ -4,27 +4,49 @@ use std::collections::HashMap;
 pub struct ResourceManager {
     current: HashMap<String, String>,
     fallback: HashMap<String, String>,
+    lang: String,
 }
 
 impl ResourceManager {
     pub fn new(lang: &str) -> Self {
         let fallback = load_lang(EN_JSON);
 
-        let current = match lang {
-            "es" => load_lang(ES_JSON),
-            "en" => load_lang(EN_JSON),
-            _ => fallback.clone(),
+        let (current, lang) = match lang {
+            "es" => (load_lang(ES_JSON), "es".to_string()),
+            "en" => (load_lang(EN_JSON), "en".to_string()),
+            _ => (fallback.clone(), "en".to_string()),
         };
 
-        Self { current, fallback }
+        Self { current, fallback, lang }
     }
+    /// Get localized text for a key
     pub fn text(&self, key: &str) -> String {
         self.current
             .get(key)
             .or_else(|| self.fallback.get(key))
-            //.map(String::as_str)
             .unwrap_or(&key.to_string())
             .clone()
+    }
+    /// Get the current language
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+    pub fn list_languages() -> HashMap<String, String> {
+        let mut langs: HashMap<String, String> = HashMap::new();
+        { // Spanish
+            let es = load_lang(ES_JSON);
+            if let Some(display_name) = es.get("display_name") {
+                langs.insert("es".to_string(), display_name.clone());
+            }
+        }
+        { // English
+            let en = load_lang(EN_JSON);
+            if let Some(display_name) = en.get("display_name") {
+                langs.insert("en".to_string(), display_name.clone());
+            }
+        }
+
+        langs
     }
 }
 

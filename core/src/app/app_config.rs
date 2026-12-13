@@ -1,0 +1,101 @@
+//! Application configuration
+
+use std::path::{Path, PathBuf};
+
+/// Application configuration
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    /// Whether to create local storage folder if not exists
+    create_storage: bool,
+    /// UI language code (e.g., "en", "es")
+    lang: String,
+    /// Log level
+    log_level: log::LevelFilter,
+    /// Storage path
+    storage_path: ConfigPath,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfigPath {
+    local_user: bool,
+    machine: bool,
+    custom: Option<PathBuf>,
+}
+
+impl AppConfig {
+    /// Create a new configuration with defaults
+    pub fn new(create_storage: bool, lang: String, log_level: log::LevelFilter) -> Self {
+        Self {
+            create_storage,
+            lang,
+            log_level,
+            storage_path: ConfigPath::default(),
+        }
+    }
+
+    /// Create a new configuration with custom storage path
+    pub fn with_custom_storage(create_storage: bool, lang: String, log_level: log::LevelFilter, custom_path: PathBuf) -> Self {
+        Self {
+            create_storage,
+            lang,
+            log_level,
+            storage_path: ConfigPath::new(custom_path),
+        }
+    }
+
+    /// Get the language code
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+    
+    /// Get the log level filter
+    pub fn log_level(&self) -> &log::LevelFilter {
+        &self.log_level
+    }
+
+    /// Check if storage creation is enabled
+    pub fn should_create_storage(&self) -> bool {
+        self.create_storage
+    }
+
+    /// Get custom storage path if set
+    pub fn storage_path(&self) -> &ConfigPath {
+        &self.storage_path
+    }
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self::new(true, "en".to_string(), log::LevelFilter::Warn)
+    }
+}
+
+impl ConfigPath {
+
+    pub fn new(custom: PathBuf) -> Self {
+        Self {
+            local_user: false,
+            machine: false,
+            custom: Some(custom),
+        }
+    }
+    pub fn local_user(&self) -> bool {
+        self.local_user
+    }
+    pub fn machine(&self) -> bool {
+        self.machine
+    }
+    pub fn custom(&self) -> Option<&Path> {
+        self.custom.as_deref()
+    }
+}
+
+impl Default for ConfigPath {
+    fn default() -> Self {
+        Self {
+            local_user: true,
+            machine: true,
+            custom: None,
+        }
+    }
+}

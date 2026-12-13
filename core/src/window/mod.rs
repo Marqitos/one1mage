@@ -13,7 +13,6 @@ pub mod hit_test;
 pub mod message_loop;
 pub mod win32;
 
-use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 

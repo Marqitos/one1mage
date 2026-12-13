@@ -12,6 +12,7 @@
 //! - `window` - Gestión de ventana Win32 con DPI awareness
 
 pub mod app;
+pub mod cli;
 pub mod database;
 pub mod display;
 pub mod files;
@@ -26,6 +27,7 @@ pub mod window;
 // Re-export commonly used types
 pub use database::{ImageDatabase, open_database};
 pub use display::{Display, DisplayBackend, DisplayConfig};
+pub use display::renderer_factory::DisplayRendererFactory;
 pub use files::{FileInfo, FolderInfo, FolderListing};
 pub use hash::SHA256;
 pub use mime_type::MimeType;

@@ -7,10 +7,11 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 /// Cache directory structure
+#[derive(Clone)]
 pub struct Cache(pub PathBuf);
 
 /// Application storage paths (database, cache)
-pub trait AppStoragePaths {
+pub trait AppStoragePaths: Send + Sync {
     /// Get database file path, if available
     fn database(&self) -> Box<dyn ImageDatabase>;
     /// Get cache directory

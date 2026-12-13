@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub struct MimeType {
     extensions: Vec<String>,
@@ -42,43 +42,50 @@ impl MimeType {
     }
 }
 
-#[test]
-fn supported_image_extensions_are_case_insensitive() {
-    for extension in [
-        "jpg", "jpeg", "jpe", "jfif", "png", "JPG", "JPEG", "JPE", "JFIF", "PNG", "Jpeg",
-    ] {
-        let path = PathBuf::from(format!("image.{extension}"));
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use crate::MimeType;
 
-        assert!(
-            MimeType::image_mime_type_for_extension(&path).is_some(),
-            "expected .{extension} to be supported"
-        );
+    #[test]
+    fn supported_image_extensions_are_case_insensitive() {
+        for extension in [
+            "jpg", "jpeg", "jpe", "jfif", "png", "JPG", "JPEG", "JPE", "JFIF", "PNG", "Jpeg",
+        ] {
+            let path = PathBuf::from(format!("image.{extension}"));
+
+            assert!(
+                MimeType::image_mime_type_for_extension(&path).is_some(),
+                "expected .{extension} to be supported"
+            );
+        }
     }
-}
 
-#[test]
-fn image_extensions_return_their_mime_type() {
-    for (extension, expected_mime_type) in [
-        ("jpg", "image/jpeg".to_string()),
-        ("jpeg", "image/jpeg".to_string()),
-        ("jpe", "image/jpeg".to_string()),
-        ("jfif", "image/jpeg".to_string()),
-        ("png", "image/png".to_string()),
-        ("JpG", "image/jpeg".to_string()),
-        ("PnG", "image/png".to_string()),
-    ] {
-        let path = PathBuf::from(format!("image.{extension}"));
+    #[test]
+    fn image_extensions_return_their_mime_type() {
+        for (extension, expected_mime_type) in [
+            ("jpg", "image/jpeg".to_string()),
+            ("jpeg", "image/jpeg".to_string()),
+            ("jpe", "image/jpeg".to_string()),
+            ("jfif", "image/jpeg".to_string()),
+            ("png", "image/png".to_string()),
+            ("JpG", "image/jpeg".to_string()),
+            ("PnG", "image/png".to_string()),
+        ] {
+            let path = PathBuf::from(format!("image.{extension}"));
 
-        assert_eq!(
-            MimeType::image_mime_type_for_extension(&path),
-            Some(expected_mime_type)
-        );
+            assert_eq!(
+                MimeType::image_mime_type_for_extension(&path),
+                Some(expected_mime_type)
+            );
+        }
     }
-}
 
-#[test]
-fn unsupported_image_extensions_are_rejected() {
-    for path in [Path::new("image.gif"), Path::new("image")] {
-        assert_eq!(MimeType::image_mime_type_for_extension(path), None);
+    #[test]
+    fn unsupported_image_extensions_are_rejected() {
+        for path in [Path::new("image.gif"), Path::new("image")] {
+            assert_eq!(MimeType::image_mime_type_for_extension(path), None);
+        }
     }
+
 }
