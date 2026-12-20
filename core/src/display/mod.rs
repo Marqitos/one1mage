@@ -4,7 +4,7 @@
 //! automatic fallback from Direct2D (hardware accelerated) to GDI (software).
 //!
 //! The renderer selection priority:
-//! 1. Direct2D 1.1 with DirectComposition (best performance, per-monitor DPI)
+//! 1. Direct2D 1.1 with DirectComposition (the best performance, per-monitor DPI)
 //! 2. Direct2D 1.1 without DirectComposition (good performance)
 //! 3. GDI/GDI+ (fallback, works everywhere)
 
@@ -57,7 +57,7 @@ pub struct DisplayHandle {
     renderer: Arc<Mutex<Option<Box<dyn Renderer>>>>,
     preview_width: u32,
     preview_height: u32,
-    image_sender: Option<std::sync::mpsc::Sender<image::RgbaImage>>,
+    image_sender: Option<std::sync::mpsc::Sender<RgbaImage>>,
 }
 
 impl DisplayHandle {
@@ -67,7 +67,7 @@ impl DisplayHandle {
     }
 
     /// Get the sender for background image loading
-    pub fn image_sender(&self) -> Option<std::sync::mpsc::Sender<image::RgbaImage>> {
+    pub fn image_sender(&self) -> Option<std::sync::mpsc::Sender<RgbaImage>> {
         self.image_sender.clone()
     }
 
@@ -145,7 +145,7 @@ impl Display {
 
         // Create window first (without image) with the receiver
         let mut window =
-            crate::window::Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
+            Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
 
         // Get window size and DPI for renderer creation
         let (width, height) = crate::window::win32::client_size(window.hwnd())?;
@@ -224,7 +224,7 @@ pub struct GdiRenderer {
     width: u32,
     height: u32,
     dpi: u32,
-    image: image::RgbaImage,
+    image: RgbaImage,
     // GDI resources would go here
 }
 
@@ -235,7 +235,7 @@ impl GdiRenderer {
         width: u32,
         height: u32,
         dpi: u32,
-        image: image::RgbaImage,
+        image: RgbaImage,
     ) -> Result<Self> {
         println!(
             "GdiRenderer: Creando renderer GDI ({}x{} @ {} DPI)",

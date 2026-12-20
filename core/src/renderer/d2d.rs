@@ -408,7 +408,7 @@ fn create_target_bitmap(
         },
         dpiX: dpi as f32,
         dpiY: dpi as f32,
-        bitmapOptions: (D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         colorContext: ManuallyDrop::new(None),
     };
     unsafe { context.CreateBitmapFromDxgiSurface(&surface, Some(&properties)) }

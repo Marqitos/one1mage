@@ -196,7 +196,8 @@ mod tests {
     use crate::storage::AppStoragePaths;
     use crate::storage::file_system::FileStoragePaths;
     use std::path::Path;
-
+    use log::LevelFilter;
+    use super::*;
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
         let paths =
@@ -210,5 +211,33 @@ mod tests {
             paths.cache().path(),
             Path::new(r"C:\Users\test\AppData\Local\One1mage\cache")
         );
+    }
+
+    #[test]
+    fn app_config_default() {
+        let config = AppConfig::default();
+        assert!(config.should_create_storage());
+        assert_eq!(config.lang(), "en");
+    }
+
+    #[test]
+    fn app_config_new() {
+        let config = AppConfig::new(false, "es".to_string(), LevelFilter::Off);
+        assert!(!config.should_create_storage());
+        assert_eq!(config.lang(), "es");
+    }
+
+    #[test]
+    fn resource_service_new() {
+        let service = ResourceManager::new("en");
+        assert_eq!(service.lang(), "en");
+    }
+
+    #[test]
+    fn resource_service_text_fallback() {
+        let service = ResourceManager::new("en");
+        // Non-existent key should return the key itself
+        let result = service.text("non_existent_key");
+        assert_eq!(result, "non_existent_key");
     }
 }
