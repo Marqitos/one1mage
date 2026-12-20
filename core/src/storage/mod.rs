@@ -27,7 +27,7 @@ impl Cache {
     }
 
     /// Get thumbnail path for a hash (uses sharding: first 2 chars / thumb / rest)
-    pub fn thumbnail_path(cache_dir: &PathBuf, hash: &crate::SHA256) -> PathBuf {
+    pub fn thumbnail_path(cache_dir: &Path, hash: &crate::SHA256) -> PathBuf {
         cache_dir.join(hash.first()).join("thumb").join(hash.last())
     }
 
@@ -75,10 +75,11 @@ impl Cache {
             .join("preview")
             .join(format!("{}x{}.png", preview_width, preview_height));
 
-        if preview_path.exists() && preview_path.is_file() {
-            if let Ok(image) = image::open(&preview_path) {
-                return image.into_rgba8();
-            }
+        if preview_path.exists()
+            && preview_path.is_file()
+            && let Ok(image) = image::open(&preview_path)
+        {
+            return image.into_rgba8();
         }
 
         // Generate preview from original image

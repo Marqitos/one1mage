@@ -31,7 +31,7 @@ fn main() -> ExitCode {
 
 fn create_logs(config: &AppConfig) -> Vec<Box<dyn SharedLogger>> {
     let term_logger = TermLogger::new(
-        config.log_level().clone(),
+        *config.log_level(),
         Config::default(),
         TerminalMode::Mixed,
         ColorChoice::Auto,

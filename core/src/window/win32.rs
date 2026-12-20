@@ -5,6 +5,7 @@
 
 use crate::renderer::d2d::Direct2DRenderer;
 use crate::window::{cursor, hit_test};
+
 use std::ffi::c_void;
 use windows::{
     Win32::{
@@ -123,7 +124,7 @@ pub fn create_window(
             ..Default::default()
         };
         if RegisterClassW(&window_class) == 0 {
-            return Err(Error::from_win32().into());
+            return Err(Error::from_win32());
         }
 
         let mut state = Box::new(AppWindow {
@@ -202,14 +203,12 @@ unsafe extern "system" fn window_proc(
         match message {
             WM_IMAGE_LOADED => {
                 let state = &mut *state_ptr;
-                if let Some(receiver) = state.image_receiver.take() {
-                    if let Ok(image) = receiver.try_recv() {
-                        if let Some(renderer) = state.renderer.as_mut()
-                            && let Err(error) = renderer.update_image(image)
-                        {
-                            state.record_failure(error);
-                        }
-                    }
+                if let Some(receiver) = state.image_receiver.take()
+                    && let Ok(image) = receiver.try_recv()
+                    && let Some(renderer) = state.renderer.as_mut()
+                    && let Err(error) = renderer.update_image(image)
+                {
+                    state.record_failure(error);
                 }
                 LRESULT(0)
             }

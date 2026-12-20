@@ -31,7 +31,7 @@ pub fn run_message_loop(_hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
                     Ok(())
                 };
             }
-            -1 => return Err(windows::core::Error::from_win32().into()),
+            -1 => return Err(windows::core::Error::from_win32()),
             _ => unsafe {
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
