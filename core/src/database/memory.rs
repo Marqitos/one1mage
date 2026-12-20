@@ -35,17 +35,13 @@ impl ImageDatabase for InMemoryImageDatabase {
     }
 
     fn get_by_hash(&self, file: &FileInfo, hash: &SHA256) -> Option<ImageInfo> {
-        if let Some(tuple) = self.images.get(hash) {
-            Some(ImageInfo {
+        self.images.get(hash).map(|tuple| ImageInfo {
                 file: file.clone(),
                 hash: hash.clone(),
                 width: tuple.0,
                 height: tuple.1,
                 mime_type: tuple.2.clone(),
             })
-        } else {
-            None
-        }
     }
 
     fn add_file_location(

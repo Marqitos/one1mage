@@ -74,11 +74,10 @@ impl DisplayHandle {
     /// Set the image to display (can be called from any thread)
     pub fn set_image(&self, image: RgbaImage) -> Result<()> {
         // Update the renderer with the new image
-        if let Ok(mut renderer_guard) = self.renderer.lock() {
-            if let Some(renderer) = renderer_guard.as_mut() {
+        if let Ok(mut renderer_guard) = self.renderer.lock()
+            && let Some(renderer) = renderer_guard.as_mut() {
                 renderer.update_image(image)?;
             }
-        }
         Ok(())
     }
 

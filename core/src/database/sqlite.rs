@@ -100,7 +100,7 @@ impl ImageDatabase for SqliteImageDatabase {
             }
         };
         let conn = self.connection.lock().unwrap();
-        match conn.query_row(
+        conn.query_row(
             "SELECT i.hash, i.width, i.height, i.mime_type
                  FROM image_files AS f
                  JOIN images AS i ON i.id = f.image_id
@@ -119,10 +119,7 @@ impl ImageDatabase for SqliteImageDatabase {
                     mime_type: row.get(3)?,
                 })
             },
-        ) {
-            Ok(result) => Some(result),
-            Err(_) => None,
-        }
+        ).ok()
     }
 
     fn get_by_hash(&self, file: &FileInfo, hash: &SHA256) -> Option<ImageInfo> {
@@ -131,7 +128,7 @@ impl ImageDatabase for SqliteImageDatabase {
             Err(_) => return None,
         };
         let conn = self.connection.lock().unwrap();
-        match conn.query_row(
+        conn.query_row(
             "SELECT width, height, mime_type
                  FROM images
                  WHERE hash = ?1 AND file_size = ?2",
@@ -145,10 +142,7 @@ impl ImageDatabase for SqliteImageDatabase {
                     mime_type: row.get(2)?,
                 })
             },
-        ) {
-            Ok(result) => Some(result),
-            Err(_) => None,
-        }
+        ).ok()
     }
 
     fn add_file_location(

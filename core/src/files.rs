@@ -258,7 +258,7 @@ impl FolderInfo {
 
     /// Obtiene el nombre canónico de la carpeta (minúsculas).
     pub fn canonical_name(&self) -> &str {
-        &self.canonical_name.as_ref()
+        self.canonical_name.as_ref()
     }
 
     /// Obtiene la ruta original de la carpeta.

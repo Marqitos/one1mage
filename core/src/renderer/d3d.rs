@@ -88,14 +88,9 @@ pub fn is_feature_level_supported(feature_level: D3D_FEATURE_LEVEL) -> bool {
 
 /// Get the highest supported feature level
 pub fn get_highest_supported_feature_level() -> Option<D3D_FEATURE_LEVEL> {
-    for level in [
+    [
         D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_10_1,
         D3D_FEATURE_LEVEL_10_0,
-    ] {
-        if is_feature_level_supported(level) {
-            return Some(level);
-        }
-    }
-    None
+    ].into_iter().find(|&level| is_feature_level_supported(level))
 }

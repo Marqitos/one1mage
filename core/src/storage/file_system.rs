@@ -72,6 +72,6 @@ impl AppStoragePaths for FileStoragePaths {
 
     /// Get app data directory
     fn data_dir(&self) -> Option<&Path> {
-        Some(&self.data_dir.as_path())
+        Some(self.data_dir.as_path())
     }
 }

@@ -15,6 +15,12 @@ impl NullStoragePaths {
     }
 }
 
+impl Default for NullStoragePaths {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Display for NullStoragePaths {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "NullStoragePaths")

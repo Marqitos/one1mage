@@ -72,7 +72,7 @@ impl AppService {
         if self.storage.is_none()
             && let Some(custom_path) = self.config_path.custom()
         {
-            match FileStoragePaths::new(&custom_path, self.create_storage) {
+            match FileStoragePaths::new(custom_path, self.create_storage) {
                 Ok(storage_paths) => {
                     info!(
                         "Configuración en la carpeta personalizada: {}",
@@ -165,7 +165,7 @@ fn print_image_info(
     println!("Carpeta: {:?}", info.file.folder());
     println!("Nombre del fichero: {:?}", info.file.name());
     println!("Tamaño: {} bytes", info.file.file_size());
-    println!("SHA-256: {}", &info.hash);
+    println!("SHA-256: {}", info.hash);
     println!("Dimensiones: {}x{}", info.width, info.height);
     println!("Tipo MIME: {}", info.mime_type);
     println!("Base de datos: {:?}", storage_paths.database());
