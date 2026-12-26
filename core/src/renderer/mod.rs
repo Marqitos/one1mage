@@ -10,10 +10,8 @@ pub mod d3d;
 pub mod dxgi;
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D::{ 
-    D3D_FEATURE_LEVEL_10_0,
-    D3D_FEATURE_LEVEL_10_1,
-    D3D_FEATURE_LEVEL_11_0
+use windows::Win32::Graphics::Direct3D::{
+    D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
 };
 use windows::core::Result;
 

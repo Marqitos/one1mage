@@ -9,12 +9,12 @@ pub struct ResourceManager {
 
 impl ResourceManager {
     /// Create a new instance of ResourceManager
-    /// 
+    ///
     /// lang: &str - Default language for resources
     ///  ["es", "en"]:
     ///  - "es": Spanish
     ///  - "en": English
-    /// 
+    ///
     /// : ResourceManager
     pub fn new(lang: &str) -> Self {
         let fallback = load_lang(EN_JSON);
@@ -37,9 +37,9 @@ impl ResourceManager {
         &self.lang
     }
     /// Get localized text for a key
-    /// 
+    ///
     /// key: &str - Key identifier
-    /// 
+    ///
     /// : String
     pub fn text(&self, key: &str) -> String {
         self.current

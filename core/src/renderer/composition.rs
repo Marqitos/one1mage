@@ -17,7 +17,7 @@ pub fn setup_composition_chain(
     dxgi_device: &IDXGIDevice,
     hwnd: HWND,
     swap_chain: &windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
-    topmost: bool
+    topmost: bool,
 ) -> Result<(
     IDCompositionDevice,
     IDCompositionTarget,
@@ -26,7 +26,8 @@ pub fn setup_composition_chain(
     // Create a DirectComposition device from a DXGI device
     let comp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice(dxgi_device) }?;
     // Create a composition target for an HWND
-    let target: IDCompositionTarget = unsafe { comp_device.CreateTargetForHwnd(hwnd, BOOL(topmost as i32)) }?;
+    let target: IDCompositionTarget =
+        unsafe { comp_device.CreateTargetForHwnd(hwnd, BOOL(topmost as i32)) }?;
     // Create a visual
     let visual: IDCompositionVisual = unsafe { comp_device.CreateVisual() }?;
     // Set visual content to a swap chain

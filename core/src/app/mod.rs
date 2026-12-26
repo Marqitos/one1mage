@@ -193,11 +193,11 @@ fn print_image_info(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::storage::AppStoragePaths;
     use crate::storage::file_system::FileStoragePaths;
-    use std::path::Path;
     use log::LevelFilter;
-    use super::*;
+    use std::path::Path;
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
         let paths =

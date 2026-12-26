@@ -17,7 +17,7 @@ use std::fmt::{Display, Formatter};
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryImageDatabase {
     paths: HashMap<(String, String), SHA256>,
-    images: HashMap<SHA256, (u32, u32, String)>,
+    images: HashMap<SHA256, (u32, u32, String, Option<SHA256>, u64)>,
 }
 
 impl InMemoryImageDatabase {
@@ -36,8 +36,27 @@ impl ImageDatabase for InMemoryImageDatabase {
 
     fn get_by_hash(&self, file: &FileInfo, hash: &SHA256) -> Option<ImageInfo> {
         self.images.get(hash).map(|tuple| ImageInfo {
+            file: file.clone(),
+            hash: hash.clone(),
+            hash64k: tuple.3.clone(),
+            width: tuple.0,
+            height: tuple.1,
+            mime_type: tuple.2.clone(),
+        })
+    }
+
+    fn get_by_partial(&self, file: &FileInfo, hash64k: &SHA256) -> Option<ImageInfo> {
+        self.images
+            .iter()
+            .find(|(_, tuple)| {
+                tuple.4 == file.file_size()
+                    && tuple.3.as_ref().is_some_and(|h| h == hash64k)
+                    && tuple.2 == file.expected_mime_type()
+            })
+            .map(|(hash, tuple)| ImageInfo {
                 file: file.clone(),
                 hash: hash.clone(),
+                hash64k: tuple.3.clone(),
                 width: tuple.0,
                 height: tuple.1,
                 mime_type: tuple.2.clone(),
@@ -60,9 +79,19 @@ impl ImageDatabase for InMemoryImageDatabase {
 
     fn store_image_file(
         &mut self,
-        _image: &ImageInfo,
+        image: &ImageInfo,
     ) -> Result<(), Box<dyn std::error::Error + '_>> {
-        Ok(())
+        self.images.insert(
+            image.hash.clone(),
+            (
+                image.width,
+                image.height,
+                image.mime_type.clone(),
+                image.hash64k.clone(),
+                image.file.file_size(),
+            ),
+        );
+        self.add_file_location(image)
     }
 
     fn as_dynamic(&self) -> &dyn ImageDatabase {
@@ -115,6 +144,7 @@ mod tests {
         let image = ImageInfo {
             file,
             hash,
+            hash64k: None,
             width: 100,
             height: 100,
             mime_type: "image/png".to_owned(),
@@ -131,6 +161,7 @@ mod tests {
         let image = ImageInfo {
             file,
             hash,
+            hash64k: None,
             width: 100,
             height: 100,
             mime_type: "image/png".to_owned(),

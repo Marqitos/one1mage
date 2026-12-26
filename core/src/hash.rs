@@ -37,6 +37,11 @@ impl SHA256 {
         Self::from_reader(&mut file)
     }
 
+    /// Compute SHA-256 hash of an in-memory slice.
+    pub fn from_slice(data: &[u8]) -> Self {
+        SHA256(format!("{:x}", Sha256Hasher::digest(data)))
+    }
+
     /// Compute SHA-256 hash of data
     pub fn from_reader(reader: &mut dyn Read) -> io::Result<Self> {
         let mut hasher = Sha256Hasher::new();

@@ -75,9 +75,10 @@ impl DisplayHandle {
     pub fn set_image(&self, image: RgbaImage) -> Result<()> {
         // Update the renderer with the new image
         if let Ok(mut renderer_guard) = self.renderer.lock()
-            && let Some(renderer) = renderer_guard.as_mut() {
-                renderer.update_image(image)?;
-            }
+            && let Some(renderer) = renderer_guard.as_mut()
+        {
+            renderer.update_image(image)?;
+        }
         Ok(())
     }
 
@@ -143,8 +144,7 @@ impl Display {
         crate::window::dpi::init_per_monitor_dpi_awareness_v2()?;
 
         // Create window first (without image) with the receiver
-        let mut window =
-            Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
+        let mut window = Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
 
         // Get window size and DPI for renderer creation
         let (width, height) = crate::window::win32::client_size(window.hwnd())?;
@@ -229,13 +229,7 @@ pub struct GdiRenderer {
 
 impl GdiRenderer {
     /// Create a new GDI renderer
-    pub fn new(
-        hwnd: HWND,
-        width: u32,
-        height: u32,
-        dpi: u32,
-        image: RgbaImage,
-    ) -> Result<Self> {
+    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32, image: RgbaImage) -> Result<Self> {
         println!(
             "GdiRenderer: Creando renderer GDI ({}x{} @ {} DPI)",
             width, height, dpi

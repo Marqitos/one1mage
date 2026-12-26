@@ -8,6 +8,9 @@ use std::io::Cursor;
 pub struct ImageInfo {
     pub file: FileInfo,
     pub hash: SHA256,
+    /// SHA-256 of the first 64 KiB of the file, when known. Probable
+    /// identity prefilter only; never a substitute for the full hash.
+    pub hash64k: Option<SHA256>,
     pub width: u32,
     pub height: u32,
     pub mime_type: String,
@@ -21,6 +24,11 @@ impl ImageInfo {
             let mut cursor = Cursor::new(bytes);
             hash = SHA256::from_reader(&mut cursor)?;
         }
+
+        let hash64k = {
+            let prefix_len = bytes.len().min(64 * 1024);
+            Some(SHA256::from_slice(&bytes[..prefix_len]))
+        };
 
         // Read image info
         let mime_type: String;
@@ -47,6 +55,7 @@ impl ImageInfo {
         Ok(ImageInfo {
             file,
             hash,
+            hash64k,
             width,
             height,
             mime_type,

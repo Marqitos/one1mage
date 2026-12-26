@@ -1,9 +1,9 @@
 //! Benchmark (std-only, harness = false) de la ruta de carga actual:
 //! lectura única a memoria → decodificación → hash → dimensiones →
 //! redimensionado de vista previa. Ejecuta con `cargo bench --bench carga_actual`.
+use one1mage::FileInfo;
 use one1mage::hash::SHA256;
 use one1mage::models::image_info::ImageInfo;
-use one1mage::FileInfo;
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -36,7 +36,9 @@ fn main() {
         .collect();
     files.sort();
 
-    println!("fixture                                   bytes   WxH            read  decode+read   hash(from mem)  info(from mem)  resize1280x720");
+    println!(
+        "fixture                                   bytes   WxH            read  decode+read   hash(from mem)  info(from mem)  resize1280x720"
+    );
     for path in &files {
         let info = FileInfo::from_path(path).expect("FileInfo");
         let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);

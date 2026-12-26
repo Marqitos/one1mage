@@ -1,6 +1,6 @@
 # Tareas — Spec 001 (`001-core-mvp`)
 
-- [ ] T1. Migración de esquema v2→v3: columna `hash64k` en `images` e
+- [x] T1. Migración de esquema v2→v3: columna `hash64k` en `images` e
       índice `(file_size, hash64k, mime_type)`; lookup de candidatos por
       tamaño+hash64K+formato y guardado de la asociación al verificar.
       (RF-26, RF-32)
