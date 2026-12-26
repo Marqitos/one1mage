@@ -44,6 +44,10 @@ rutas predeterminadas y comportamientos.
   | Async/red | Solo si se añaden: hoy `Cargo.toml` no tiene tokio ni red; no precargar |
 - No añadas dependencias ni cambies el formato del JSON sin actualizar antes la spec.
 - No modifiques archivos dentro de `specs/` salvo petición explícita.
+- Para afirmar que algo es más rápido, mídlo: benchmark en `benches/` con las
+  imágenes de `tests/fixtures/`, ejecutado con `cargo bench` (release) y el
+  resultado anotado donde se decida. Nada de dependencias nuevas para el
+  harness sin actualizar antes la spec.
 
 ## Al terminar cualquier tarea
 

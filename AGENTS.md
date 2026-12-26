@@ -57,7 +57,8 @@ carpeta de cada skill en este repo es la única fuente de verdad, sin copias:
 
 - El único crate hoy es `core/`; **no hay workspace ni `Cargo.toml` en la raíz**.
   Ejecuta Cargo desde `core/`: `cargo run -- "<ruta-de-imagen>"`, `cargo test`,
-  `cargo test <nombre_del_test>` para un solo test.
+  `cargo test <nombre_del_test>` para un solo test, `cargo bench` para los
+  benchmarks de `core/benches/` (sobre las imágenes de `core/tests/fixtures/`).
 - CI (`.github/workflows/core-ci.yml`, windows-latest, working-dir `core`):
   `cargo build` → `cargo build --release` → `cargo test` →
   `cargo clippy -- -D warnings` → `cargo fmt -- --check`.
