@@ -10,6 +10,11 @@ pub mod d3d;
 pub mod dxgi;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct3D::{ 
+    D3D_FEATURE_LEVEL_10_0,
+    D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0
+};
 use windows::core::Result;
 
 /// Re-export the main renderer type
@@ -51,15 +56,9 @@ pub enum D3DFeatureLevel {
 impl D3DFeatureLevel {
     pub fn to_raw(self) -> windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL {
         match self {
-            D3DFeatureLevel::Level11_0 => {
-                windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0
-            }
-            D3DFeatureLevel::Level10_1 => {
-                windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_1
-            }
-            D3DFeatureLevel::Level10_0 => {
-                windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_0
-            }
+            D3DFeatureLevel::Level11_0 => D3D_FEATURE_LEVEL_11_0,
+            D3DFeatureLevel::Level10_1 => D3D_FEATURE_LEVEL_10_1,
+            D3DFeatureLevel::Level10_0 => D3D_FEATURE_LEVEL_10_0,
         }
     }
 }
