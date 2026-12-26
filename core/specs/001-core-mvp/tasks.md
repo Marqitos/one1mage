@@ -1,0 +1,75 @@
+# Tareas — Spec 001 (`001-core-mvp`)
+
+- [ ] T1. Migración de esquema v2→v3: columna `hash64k` en `images` e
+      índice `(file_size, hash64k, mime_type)`; lookup de candidatos por
+      tamaño+hash64K+formato y guardado de la asociación al verificar.
+      (RF-26, RF-32)
+      Hecho cuando: tests de migración (datos v2 conservados) y de lookup
+      por candidato en verde.
+- [ ] T2. Ruta sin carpeta: resolver nombres relativos contra el
+      directorio actual en `FileInfo::from_path` (sin `unwrap()` sobre el
+      padre vacío). (RF-23)
+      Hecho cuando: test con nombre de archivo a secas en verde, sin panic.
+- [ ] T3. Módulo WIC de decodificación completa desde memoria: frame a
+      RGBA a resolución original (retenida para zoom al 100 %) con
+      dimensiones y formato desde el stream en memoria, errores como
+      `Err` (sin panic). (RF-1, RF-2, RF-3, RF-9, RF-36)
+      Hecho cuando: tests con fixtures JPEG válido y corrupto en verde;
+      la imagen devuelta conserva las dimensiones originales.
+- [ ] T4. Decodificación escalada con `IWICBitmapSourceTransform` al
+      tamaño soportado más cercano dentro del área disponible y
+      conversión del buffer nativo (BGR) a RGBA. (RF-3, RF-4, RF-5)
+      Hecho cuando: test de escalada (dimensiones ≤ área, sin ampliar)
+      en verde.
+- [ ] T5. Loader por fases: lectura de los primeros 64 KB, cálculo del
+      hash64K y lookup de candidato (con su primer pintado cacheado si
+      existe); lectura del resto hasta completar los bytes en memoria;
+      hash completo en paralelo a la decodificación WIC y emisión
+      escalada → completa / formato inválido por el canal, sin unwrap.
+      (RF-7, RF-9, RF-11, RF-12, RNF lectura en una sola pasada)
+      Hecho cuando: tests del loader con fixture válido (llega escalada y
+      completa) y corrupto (llega formato inválido) en verde, sin unwrap.
+- [ ] T6. Estados de ventana: indicador de carga visible, texto de
+      formato no válido en la ventana principal, respuesta a
+      redimensionado/DPI durante la carga y cierre en cualquier momento.
+      (RF-7, RF-8, RF-11, RF-12, RF-25)
+      Hecho cuando: comprobación manual registrada (abrir corrupta y
+      redimensionar durante la carga no bloquean ni deforman).
+- [ ] T7. Msgboxes previos a la ventana: ruta inexistente/no-archivo y
+      sin-argumento (con detalle de uso por consola, sin la ruta
+      hardcodeada actual); al cerrarlos la app termina.
+      (RF-10, RF-13, RF-14, RF-34)
+      Hecho cuando: tests/manual: sin argumento y con ruta inexistente
+      aparece el msgbox y no se abre el visor; con dos argumentos se usa
+      solo el primero.
+- [ ] T8. Primer pintado desde caché del candidato: si existe preview
+      cacheada del tamaño visible se muestra al instante; si no, la
+      miniatura cacheada; si el hash completo no coincide, se sustituye
+      por la imagen real. (RF-26, RF-28, RF-30, RF-35)
+      Hecho cuando: tests/manual: reapertura con caché pinta la preview
+      antes de completar la decodificación, y un mismatch la reemplaza.
+- [ ] T9. Generación tras verificar: preview PBGRA8 al tamaño del área
+      disponible (o reutilización de una cacheada dentro del +15 % de
+      superficie) y miniatura vía API de Windows
+      (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`, 64×64: se guarda solo
+      si mide 64×64; si mide menos, transitoria sin caché; si Windows no
+      la tiene, se continúa sin ella). (RF-27, RF-29, RF-31, RF-33, RF-35)
+      Hecho cuando: tests/manual: tras la primera apertura quedan preview
+      y (si Windows la tenía) miniatura en caché, y la reapertura las usa.
+- [ ] T10. Fallback de render completo: Direct2D sin DirectComposition
+      creado de verdad y renderer GDI que dibuja la imagen (no solo
+      imprime); si ningún backend está disponible, msgbox de error.
+      (RF-20, RF-21, RF-22)
+      Hecho cuando: forzando cada backend por configuración se ve la
+      imagen en los tres caminos, o el msgbox de RF-22.
+- [ ] T11. Benchmarks de regresión: repetir `carga_actual` y
+      `wic_carga`, añadir la medida de carga de preview cacheada
+      (primer pintado) y registrar la comparativa antes/después.
+      (Criterios de finalización)
+      Hecho cuando: `cargo bench` en verde y resultados anotados junto
+      a esta spec o en la validación.
+- [ ] T12. Validación final: checklist RF a RF (1–35) con su test o
+      comprobación manual, `cargo test` + clippy + fmt en verde y demo
+      manual (válida, inexistente, formato inválido, sin argumento).
+      (Todos)
+      Hecho cuando: cada RF tiene evidencia registrada y la demo OK.
