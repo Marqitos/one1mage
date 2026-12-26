@@ -25,9 +25,27 @@ rutas predeterminadas y comportamientos.
 ## Reglas
 
 - Lee `docs/constitution.md` y la spec activa en `specs/` antes de tocar código.
+- `../ssd-template/` es la plantilla de specs para todo el repositorio; las
+  specs de este crate viven en `specs/` (ver también su `README.md`).
+- Sigue el flujo por fases de [`../ssd-template/prompts.md`](../ssd-template/prompts.md)
+  (constitución → spec → clarificación → plan → tareas → implementación →
+  validación → cambio): sin spec aprobada y plan con tareas no se escribe código.
+- Para crear una spec, usa la skill [`../skills/spec-generator/SKILL.md`](../skills/spec-generator/SKILL.md).
+- Carga la skill según la tarea (rutas desde este crate; las `references/` de
+  cada skill, solo cuando su `SKILL.md` las remite):
+
+  | Cuándo | Skill a leer |
+  | --- | --- |
+  | Escribir código/tests Rust | `skills/rust-tdd/SKILL.md` |
+  | `unsafe`, FFI, punteros | `skills/rust-unsafe/SKILL.md` y sus referencias de validez |
+  | Esquema/SQLite/migraciones | `skills/sqlite/SKILL.md`, `skills/database-design/SKILL.md` |
+  | Dependencias nuevas, parsers de archivos no confiables | `skills/rust-security/SKILL.md` |
+  | Publicar el binario | `skills/rust-crate-release/SKILL.md` |
+  | Async/red | Solo si se añaden: hoy `Cargo.toml` no tiene tokio ni red; no precargar |
 - No añadas dependencias ni cambies el formato del JSON sin actualizar antes la spec.
 - No modifiques archivos dentro de `specs/` salvo petición explícita.
 
 ## Al terminar cualquier tarea
 
-- Ejecuta `cargo test` y confirma en tu respuesta que todo pasa.
+- Ejecuta `cargo test`, `cargo clippy -- -D warnings` y `cargo fmt -- --check`
+  (las tres puertas de la CI) y confirma en tu respuesta que todo pasa.

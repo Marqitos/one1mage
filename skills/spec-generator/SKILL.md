@@ -48,7 +48,7 @@ contrato: si algo no está aquí, no se implementa.
 Cinco patrones. Elige el que corresponda, no mezcles:
 
 | Patrón | Forma | Cuándo |
-|---|---|---|
+| --- | --- | --- |
 | Ubicuo | EL SISTEMA \<hará\> | siempre cierto |
 | Dirigido por evento | CUANDO \<disparador\>, EL SISTEMA \<hará\> | responde a algo |
 | Estado | MIENTRAS \<estado\>, EL SISTEMA \<hará\> | durante una condición |
