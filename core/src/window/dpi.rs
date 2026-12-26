@@ -15,13 +15,10 @@ use windows::{
 };
 
 /// Initialize per-monitor DPI awareness V2
-/// 
+///
 /// Must be called before creating any windows.
 pub fn init_per_monitor_dpi_awareness_v2() -> Result<()> {
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-    }
-    Ok(())
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
 }
 
 /// Get DPI for a specific window

@@ -11,11 +11,11 @@ use crate::window::win32::AppWindow;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
+        Graphics::Gdi::ScreenToClient,
         UI::WindowsAndMessaging::{
             GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
             HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed,
         },
-        Graphics::Gdi::ScreenToClient,
     },
     core::Result,
 };
@@ -24,7 +24,7 @@ use windows::{
 pub const RESIZE_BORDER_DIP: f32 = 8.0;
 
 /// Perform hit testing for custom window frame
-/// 
+///
 /// Returns the hit test code (HTCLIENT, HTCAPTION, HTTOPLEFT, etc.)
 /// or None to use default handling.
 pub fn hit_test(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> Option<u32> {
@@ -79,7 +79,7 @@ pub fn hit_test(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> Option<u32> {
 }
 
 /// Check if a point (in DIPs) is within the close button area
-/// 
+///
 /// The close button is a quarter circle in the top-right corner
 /// with radius CLOSE_BUTTON_RADIUS_DIP.
 pub fn close_button_contains_dip(x: f32, y: f32, width: f32) -> bool {
@@ -116,7 +116,7 @@ fn client_size(hwnd: HWND) -> Result<(u32, u32)> {
 }
 
 /// Calculate image area dimensions in DIPs
-/// 
+///
 /// Returns ((window_width_dip, window_height_dip), (image_width_dip, image_height_dip))
 pub fn image_area_dimensions(width: u32, height: u32, dpi: u32) -> ((f32, f32), (f32, f32)) {
     let dpi_scale = 96.0 / dpi.max(1) as f32;

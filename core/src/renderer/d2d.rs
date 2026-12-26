@@ -67,6 +67,7 @@ pub struct Direct2DRenderer {
     width: u32,
     height: u32,
     dpi: u32,
+    close_button_hovered: bool,
 }
 
 impl Direct2DRenderer {
@@ -213,7 +214,50 @@ impl Direct2DRenderer {
             width,
             height,
             dpi,
+            close_button_hovered: false,
         })
+    }
+
+    /// Update the displayed image
+    pub fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
+        let image_width = image.width();
+        let image_height = image.height();
+        let pitch = image_width.checked_mul(4).ok_or_else(|| {
+            windows::core::Error::new(
+                windows::core::HRESULT(0x80070057u32 as i32),
+                "image row exceeds Direct2D's pitch limit",
+            )
+        })?;
+        let image_pixels = premultiplied_bgra_pixels(image.as_raw());
+
+        let image_properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: ManuallyDrop::new(None),
+        };
+        let image_bitmap = unsafe {
+            self.context.CreateBitmap(
+                D2D_SIZE_U {
+                    width: image_width,
+                    height: image_height,
+                },
+                Some(image_pixels.as_ptr().cast()),
+                pitch,
+                &image_properties,
+            )
+        }?;
+
+        self.image_bitmap = image_bitmap;
+        self.image_width = image_width;
+        self.image_height = image_height;
+
+        // Re-render with the new image
+        self.render(self.close_button_hovered)
     }
 
     /// Resize the renderer's swap chain and target bitmap
@@ -326,25 +370,29 @@ impl Direct2DRenderer {
     }
 }
 
-    impl super::Renderer for Direct2DRenderer {
-        fn resize(&mut self, width: u32, height: u32, dpi: u32) -> windows::core::Result<()> {
-            // Default to not hovered for trait implementation
-            self.resize(width, height, dpi, false)
-        }
-    
-        fn render(&self) -> windows::core::Result<()> {
-            // Default to not hovered for trait implementation
-            self.render(false)
-        }
-    
-        fn size(&self) -> (u32, u32) {
-            self.size()
-        }
-    
-        fn dpi(&self) -> u32 {
-            self.dpi()
-        }
+impl super::Renderer for Direct2DRenderer {
+    fn resize(&mut self, width: u32, height: u32, dpi: u32) -> windows::core::Result<()> {
+        // Default to not hovered for trait implementation
+        self.resize(width, height, dpi, false)
     }
+
+    fn render(&self) -> windows::core::Result<()> {
+        // Default to not hovered for trait implementation
+        self.render(false)
+    }
+
+    fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
+        Direct2DRenderer::update_image(self, image)
+    }
+
+    fn size(&self) -> (u32, u32) {
+        self.size()
+    }
+
+    fn dpi(&self) -> u32 {
+        self.dpi()
+    }
+}
 
 /// Create a target bitmap from the swap chain
 fn create_target_bitmap(
@@ -360,7 +408,7 @@ fn create_target_bitmap(
         },
         dpiX: dpi as f32,
         dpiY: dpi as f32,
-        bitmapOptions: (D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         colorContext: ManuallyDrop::new(None),
     };
     unsafe { context.CreateBitmapFromDxgiSurface(&surface, Some(&properties)) }

@@ -10,6 +10,11 @@ pub mod d3d;
 pub mod dxgi;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct3D::{ 
+    D3D_FEATURE_LEVEL_10_0,
+    D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0
+};
 use windows::core::Result;
 
 /// Re-export the main renderer type
@@ -51,9 +56,9 @@ pub enum D3DFeatureLevel {
 impl D3DFeatureLevel {
     pub fn to_raw(self) -> windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL {
         match self {
-            D3DFeatureLevel::Level11_0 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0,
-            D3DFeatureLevel::Level10_1 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_1,
-            D3DFeatureLevel::Level10_0 => windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_0,
+            D3DFeatureLevel::Level11_0 => D3D_FEATURE_LEVEL_11_0,
+            D3DFeatureLevel::Level10_1 => D3D_FEATURE_LEVEL_10_1,
+            D3DFeatureLevel::Level10_0 => D3D_FEATURE_LEVEL_10_0,
         }
     }
 }
@@ -62,13 +67,16 @@ impl D3DFeatureLevel {
 pub trait Renderer {
     /// Resize the render target
     fn resize(&mut self, width: u32, height: u32, dpi: u32) -> Result<()>;
-    
+
     /// Render a frame
     fn render(&self) -> Result<()>;
-    
+
+    /// Update the displayed image
+    fn update_image(&mut self, image: image::RgbaImage) -> Result<()>;
+
     /// Get current size
     fn size(&self) -> (u32, u32);
-    
+
     /// Get current DPI
     fn dpi(&self) -> u32;
 }
@@ -87,7 +95,7 @@ impl RendererFactory {
     ) -> Result<Direct2DRenderer> {
         Direct2DRenderer::new(hwnd, width, height, dpi, image)
     }
-    
+
     /// Create a renderer with automatic fallback
     /// Tries Direct2D first, falls back to GDI if unavailable
     pub fn create_with_fallback(
@@ -101,7 +109,7 @@ impl RendererFactory {
         if let Ok(renderer) = Self::try_create_direct2d(hwnd, width, height, dpi, image) {
             return Ok(Box::new(renderer));
         }
-        
+
         // Fallback to GDI renderer (to be implemented)
         Err(windows::core::Error::new(
             windows::core::HRESULT(0x80004005u32 as i32),

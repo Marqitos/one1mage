@@ -5,12 +5,12 @@
 
 use windows::{
     Win32::Graphics::Direct3D::{
-        D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL,
+        D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0,
+        D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
     },
     Win32::Graphics::Direct3D11::{
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
-        ID3D11Device, ID3D11DeviceContext,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+        ID3D11DeviceContext,
     },
     core::Result,
 };
@@ -88,14 +88,9 @@ pub fn is_feature_level_supported(feature_level: D3D_FEATURE_LEVEL) -> bool {
 
 /// Get the highest supported feature level
 pub fn get_highest_supported_feature_level() -> Option<D3D_FEATURE_LEVEL> {
-    for level in [
+    [
         D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_10_1,
         D3D_FEATURE_LEVEL_10_0,
-    ] {
-        if is_feature_level_supported(level) {
-            return Some(level);
-        }
-    }
-    None
+    ].into_iter().find(|&level| is_feature_level_supported(level))
 }

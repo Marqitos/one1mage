@@ -13,8 +13,6 @@ pub mod hit_test;
 pub mod message_loop;
 pub mod win32;
 
-use crate::renderer::d2d::Direct2DRenderer;
-use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -27,8 +25,6 @@ pub struct WindowConfig {
     pub height: i32,
     /// Window title
     pub title: String,
-    /// Show maximized on startup
-    pub maximized: bool,
     /// Enable custom title bar with close button
     pub custom_title_bar: bool,
     /// Resize border thickness in DIPs
@@ -43,7 +39,6 @@ impl Default for WindowConfig {
             width: 1280,
             height: 800,
             title: "One1mage".to_string(),
-            maximized: true,
             custom_title_bar: true,
             resize_border_dip: 8.0,
             title_bar_height_dip: 50.0, // CLOSE_BUTTON_RADIUS_DIP
@@ -54,49 +49,73 @@ impl Default for WindowConfig {
 /// High-level window wrapper
 pub struct Window {
     hwnd: HWND,
-    app_window: crate::window::win32::AppWindow,
+    app_window: AppWindow,
     config: WindowConfig,
 }
 
 impl Window {
-    /// Create and show a new window with the given image
-    pub fn show(path: &Path, config: WindowConfig) -> Result<()> {
+    /// Create a new window without an image
+    pub fn new(config: WindowConfig) -> Result<Self> {
+        Self::new_with_receiver(config, None)
+    }
+
+    /// Create a new window with an optional background image receiver
+    pub fn new_with_receiver(
+        config: WindowConfig,
+        image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+    ) -> Result<Self> {
         // Initialize DPI awareness
-        dpi::init_per_monitor_dpi_awareness_v2()?;
-        
-        // Load image
-        let image = image::open(path)
-            .map_err(|error| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("no se pudo decodificar '{}': {error}", path.display()),
-                )
-            })?
-            .into_rgba8();
-        
-        // Create window class and window
-        let (hwnd, app_window) = win32::create_window(&config, image)?;
-        
-        // Run message loop
-        message_loop::run_message_loop(hwnd, app_window)?;
-        
+        init_per_monitor_dpi_awareness_v2()?;
+
+        // Create window class and window with a placeholder image (1x1 transparent)
+        let placeholder_image = image::RgbaImage::new(1, 1);
+        let (hwnd, app_window) = win32::create_window(&config, placeholder_image, image_receiver)?;
+
+        Ok(Self {
+            hwnd,
+            app_window,
+            config,
+        })
+    }
+
+    /// Display an image in the window
+    pub fn display_image(&mut self, image: image::RgbaImage) -> Result<()> {
+        // Update the renderer with the new image
+        self.app_window.update_image(image)?;
+
+        // Show window if not already visible
+        if !self.app_window.visible {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    self.hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED,
+                );
+            }
+            self.app_window.visible = true;
+        }
+
         Ok(())
     }
-    
+
+    /// Run the message loop
+    pub fn run(self) -> Result<()> {
+        run_message_loop(self.hwnd, self.app_window)
+    }
+
     /// Get the window handle
     pub fn hwnd(&self) -> HWND {
         self.hwnd
     }
-    
+
     /// Get the window config
     pub fn config(&self) -> &WindowConfig {
         &self.config
     }
 }
 
+pub use cursor::{StandardCursors, load_standard_cursors};
+pub use dpi::{get_dpi_for_window, init_per_monitor_dpi_awareness_v2};
+pub use hit_test::{close_button_contains_dip, hit_test};
+pub use message_loop::run_message_loop;
 /// Re-export key types
 pub use win32::AppWindow;
-pub use dpi::{init_per_monitor_dpi_awareness_v2, get_dpi_for_window};
-pub use hit_test::{hit_test, close_button_contains_dip};
-pub use cursor::{load_standard_cursors, StandardCursors};
-pub use message_loop::run_message_loop;

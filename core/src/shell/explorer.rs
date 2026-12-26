@@ -46,7 +46,7 @@ impl ShellFolder {
         &self.0
     }
     /// Obtiene el orden de archivos desde una ventana del Explorador abierta.
-    /// 
+    ///
     /// Busca una ventana del Explorador que esté mostrando esta carpeta
     /// y devuelve los nombres de archivo en el orden visual actual.
     pub fn get_explorer_order(&self) -> Option<Vec<OsString>> {
@@ -54,21 +54,22 @@ impl ShellFolder {
         let expected_folder = fs::canonicalize(self.0.as_path()).ok()?;
 
         let shell_windows: IShellWindows = create_instance(&ShellWindows).ok()?;
-            let window_count = unsafe { shell_windows.Count() }.ok()?;
+        let window_count = unsafe { shell_windows.Count() }.ok()?;
 
         'outer: for index in 0..window_count {
-                let dispatch: IDispatch = unsafe { shell_windows.Item(&VARIANT::from(index)) }.ok()?;
+            let dispatch: IDispatch = unsafe { shell_windows.Item(&VARIANT::from(index)) }.ok()?;
             let provider: IServiceProvider = dispatch.cast().ok()?;
-                let browser: IShellBrowser = unsafe { provider.QueryService(&SID_STopLevelBrowser) }.ok()?;
-                let shell_view: IShellView = unsafe { browser.QueryActiveShellView() }.ok()?;
+            let browser: IShellBrowser =
+                unsafe { provider.QueryService(&SID_STopLevelBrowser) }.ok()?;
+            let shell_view: IShellView = unsafe { browser.QueryActiveShellView() }.ok()?;
             let folder_view: IFolderView = shell_view.cast().ok()?;
-                let items: IShellItemArray = unsafe { folder_view.Items(SVGIO_ALLVIEW) }.ok()?;
-                let count = unsafe { items.GetCount() }.ok()?;
+            let items: IShellItemArray = unsafe { folder_view.Items(SVGIO_ALLVIEW) }.ok()?;
+            let count = unsafe { items.GetCount() }.ok()?;
 
             let mut item_paths = Vec::new();
             for item_index in 0..count {
-                    let item: IShellItem = unsafe { items.GetItemAt(item_index) }.ok()?;
-                    let attributes = unsafe { item.GetAttributes(SFGAO_FILESYSTEM) }.ok()?;
+                let item: IShellItem = unsafe { items.GetItemAt(item_index) }.ok()?;
+                let attributes = unsafe { item.GetAttributes(SFGAO_FILESYSTEM) }.ok()?;
                 if !attributes.contains(SFGAO_FILESYSTEM) {
                     continue;
                 }
@@ -96,10 +97,12 @@ impl ShellFolder {
 }
 
 /// Obtiene el orden de archivos del Explorador para una carpeta dada.
-/// 
+///
 /// Función de conveniencia que crea un ShellFolder y obtiene su orden.
 pub fn get_explorer_folder_order(folder_path: &Path) -> Option<Vec<OsString>> {
-    ShellFolder::from_path(folder_path).ok()?.get_explorer_order()
+    ShellFolder::from_path(folder_path)
+        .ok()?
+        .get_explorer_order()
 }
 
 /// Obtiene la ruta del sistema de archivos de un IShellItem.

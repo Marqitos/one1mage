@@ -12,11 +12,13 @@ Rust's ownership system encourages **borrow** (`&T`) instead of **cloning** (`T.
 * When data is shared across threads, usually `Arc`.
 * Avoid massive refactoring of non performance critical code.
 * When caching results (dummy example below):
+
 ```rust
 fn get_config(&self) -> Config {
   self.cached_config.clone()
 }
 ```
+
 * When the underlying API expects Owned Data.
 
 ### 🚨 `Clone` traps to avoid:
@@ -28,6 +30,7 @@ fn get_config(&self) -> Config {
 * Prefer `&str` or `&String` instead of `String`.
 * Prefer `&T` instead of `T`.
 * Clone a reference argument, if you need ownership, make it explicit in the arguments for the caller. Example:
+
 ```rust
 fn take_a_borrow(thing: &Thing) {
   let thing_cloned = thing.clone(); // the caller should have passed ownership instead
@@ -35,6 +38,7 @@ fn take_a_borrow(thing: &Thing) {
 ```
 
 ### ✅ Prefer borrowing:
+
 ```rust
 fn process(name: &str) {
   println!("Hello {name}");
@@ -45,6 +49,7 @@ process(&user);
 ```
 
 ### ❌ Avoid redundant cloning:
+
 ```rust
 fn process_string(name: String) {
   println!("Hello {name}");
@@ -102,14 +107,12 @@ For reference, each primitive type size in bytes:
 | f32      | 4 bytes   |
 | f64      | 8 bytes   |
 
-
 #### Other:
 
 | Type      | Size      |
 |---------- |---------- |
 | bool      | 1 byte    |
 | char      | 4 bytes   |
-
 
 ### ✅ Good struct to derive `Copy`:
 
@@ -190,7 +193,7 @@ match self {
 
 ```rust
 let Some(&Direction::North) = self.direction.as_ref() else {
-	return Err(DirectionNotAvailable(self.direction));
+    return Err(DirectionNotAvailable(self.direction));
 }
 ```
 
@@ -199,7 +202,7 @@ let Some(&Direction::North) = self.direction.as_ref() else {
 ```rust
 for x in self {
     let Some(x) = x else {
-	continue;
+        continue;
     }
 }
 ```
@@ -344,6 +347,7 @@ for value in &mut value {
 * You can **compose multiple steps** elegantly.
 * No need for early exits.
 * You need support for indexed values with `.enumerate`.
+
 ```rust
 let values: Vec<_> = vec.into_iter()
     .enumerate()
@@ -351,9 +355,11 @@ let values: Vec<_> = vec.into_iter()
     .map(|(index, value)| value % index)
     .collect()
 ```
+
 * You need to use collections functions like `.windows` or `chunks`.
 * You need to combine data from multiple sources and don't want to allocate multiple collections.
 * Iterators can be combined with `for` loops:
+
 ```rust
 for value in vec.iter().enumerate()
     .filter(|(index, value)| value % index == 0) {
@@ -385,27 +391,30 @@ Well-written Rust code, with expressive types and good naming, often speaks for 
 
 Still, there are **moments where code alone isn't enough** - when there are performance quirks, external constraints, or non-obvious tradeoffs that require a nudge to the reader. In those cases, a concise comment can prevent hours of head-scratching or searching git history.
 
-### ✅ Good comments 
+### ✅ Good comments
 
 * Safety concerns:
+
 ```rust
 // SAFETY: We have checked that the pointer is valid and non-null. @Function xyz.
 unsafe { std::ptr::copy_nonoverlapping(src, dst, len); }
 ```
 
 * Performance quirks:
+
 ```rust
 // This algorithm is a fast square root approximation
 const THREE_HALVES: f32 = 1.5;
 fn q_rsqrt(number: f32 ) -> f32 {
-	let mut i: i32 = number.to_bits() as i32;
-i = 0x5F375A86_i32.wrapping_sub(i >> 1);
-let y = f32::from_bits(i as u32);
-y * (THREE_HALVES - (number * 0.5 * y * y))
+    let mut i: i32 = number.to_bits() as i32;
+    i = 0x5F375A86_i32.wrapping_sub(i >> 1);
+    let y = f32::from_bits(i as u32);
+    y * (THREE_HALVES - (number * 0.5 * y * y))
 }
 ```
 
 * Clear code beats comments. However, when the why isn't obvious, say it plainly - or link to where:
+
 ```rust
 // PERF: Generating the root store per subgraph caused high TLS startup latency on MacOS
 // This works as a caching alternative. See: [ADR-123](link/to/adr-123)
@@ -430,6 +439,7 @@ let connector_tls_root_store: RootCertStore = configuration
 ### ❌ Bad comments
 
 * Wall-of-text explanations: long comments and multiline comments
+
 ```rust
 // Lorem Ipsum is simply dummy text of the printing and typesetting industry. 
 // Lorem Ipsum has been the industry's standard dummy text ever since the 1500s, 
@@ -438,9 +448,11 @@ fn do_something_odd() {
   …
 }
 ```
+
 > Prefer `/// doc` comment if it's describing the function.
 
 * Comments that could be better represented as functions or are plain obvious
+
 ```rust
 fn computation() {
   // increment i by 1
@@ -453,6 +465,7 @@ fn computation() {
 If you find yourself writing a long comment explaining "what", "how" or "each step" in a function, it might be time to split it. So the suggestion is to refactor. This can be beneficial not only for readability, but testability:
 
 #### ❌ Instead of:
+
 ```rust
 fn process_request(request: T) {
     // We first need to validate request, because of corner case x, y, z

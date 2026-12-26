@@ -6,84 +6,170 @@
 //! - Database integration
 //! - Folder listing and navigation
 
-pub mod config;
-pub mod image_service;
+pub mod app_config;
+mod background_loader;
+pub mod resource_manager;
+pub mod viewer;
 
-use crate::app::config::AppStoragePaths;
-use crate::app::image_service::ImageService;
-use crate::database::ImageDatabase;
-use crate::files::{FileInfo, FolderListing};
-use std::path::Path;
+use crate::ImageDatabase;
+use crate::app::app_config::{AppConfig, ConfigPath};
+use crate::app::resource_manager::ResourceManager;
+use crate::files::FolderListing;
+use crate::models::image_info::ImageInfo;
+use crate::storage::AppStoragePaths;
+use crate::storage::file_system::FileStoragePaths;
+use crate::storage::null::NullStoragePaths;
+use log::{info, warn};
+use std::ffi::OsString;
 
-/// Main application entry point
-pub fn run(image_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    // Initialize storage paths
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from)
-        .ok_or("no se encontró la carpeta local de datos de Windows (LOCALAPPDATA)")?;
-    
-    let storage_paths = AppStoragePaths::new(&local_app_data);
-    
-    // Ensure database directory exists
-    std::fs::create_dir_all(
-        storage_paths
-            .database_file()
-            .parent()
-            .ok_or("no se pudo determinar la carpeta de la base de datos")?,
-    )?;
-    
-    // Open database
-    let database = ImageDatabase::open(&storage_paths.database_file())?;
-    
-    // Create image service
-    let image_service = ImageService::new(database, storage_paths);
-    
-    // Resolve image info
-    let file = FileInfo::from_path(image_path)
-        .map_err(|error| format!("no se pudo inspeccionar '{}': {error}", image_path.display()))?;
-    
-    let info = image_service.resolve_image_info(image_path, file)?;
-    
-    // Get folder listing
-    let folder_images = FolderListing::from_file_info(&info.file)?;
-    
-    // Ensure thumbnail cache directory exists
-    let thumbnail_path = image_service.storage_paths().cache().thumbnail_path(&info.hash)?;
-    std::fs::create_dir_all(
-        thumbnail_path
-            .parent()
-            .ok_or("no se pudo determinar la carpeta de la miniatura")?,
-    )?;
-    
-    // Print info
-    print_image_info(&info, &folder_images, &thumbnail_path);
-    
-    // Show window
-    crate::window::Window::show(image_path, crate::window::WindowConfig {
-        title: info.file.name().to_string_lossy().to_string(),
-        ..Default::default()
-    })?;
-    
-    Ok(())
+pub trait AppRunner {
+    fn config(&self) -> &AppConfig;
+    fn program(&self) -> &OsString;
+    fn run(&self) -> Result<(), Box<dyn std::error::Error>>;
+}
+
+/// Stores singletons for use throughout the application
+pub struct AppService {
+    // Config
+    // - Create local storage folder if not exists
+    create_storage: bool,
+    // - UI language
+    lang: String,
+    // - Path por config and storage
+    config_path: ConfigPath,
+    // Singletons
+    // - Database tier singleton
+    database: Option<Box<dyn ImageDatabase>>,
+    // - Local storage singleton
+    storage: Option<Box<dyn AppStoragePaths>>,
+    // - Localized resources
+    resource_manager: Option<ResourceManager>,
+}
+
+impl AppService {
+    /// Return a new AppService
+    pub fn new(config: &AppConfig) -> AppService {
+        AppService {
+            create_storage: config.should_create_storage(),
+            lang: config.lang().to_string(),
+            config_path: config.storage_path().clone(),
+            database: None,
+            storage: None,
+            resource_manager: None,
+        }
+    }
+
+    pub fn database(&mut self) -> &dyn ImageDatabase {
+        if self.database.is_none() {
+            let storage = self.storage();
+            self.database = Some(storage.database());
+        }
+
+        self.database.as_deref().unwrap()
+    }
+
+    pub fn storage(&mut self) -> &dyn AppStoragePaths {
+        if self.storage.is_none()
+            && let Some(custom_path) = self.config_path.custom()
+        {
+            match FileStoragePaths::new(custom_path, self.create_storage) {
+                Ok(storage_paths) => {
+                    info!(
+                        "Configuración en la carpeta personalizada: {}",
+                        storage_paths
+                    );
+                    self.storage = Some(Box::new(storage_paths));
+                }
+                Err(error) => {
+                    warn!(
+                        "no se ha podido crear la carpeta de configuración: {}",
+                        error
+                    );
+                }
+            }
+        }
+        if self.storage.is_none()
+            && self.config_path.local_user()
+            && let Some(local_app_data) = FileStoragePaths::local_app_data_dir()
+        {
+            match FileStoragePaths::new(&local_app_data, self.create_storage) {
+                Ok(storage_paths) => {
+                    info!(
+                        "Configuración en la carpeta `local app data`: {}",
+                        storage_paths
+                    );
+                    self.storage = Some(Box::new(storage_paths));
+                }
+                Err(error) => {
+                    warn!(
+                        "no se ha podido crear la carpeta de configuración: {}",
+                        error
+                    );
+                }
+            }
+        }
+        if self.storage.is_none()
+            && self.config_path.machine()
+            && let Some(program_data) = FileStoragePaths::program_data_dir()
+        {
+            match FileStoragePaths::new(&program_data, self.create_storage) {
+                Ok(storage_paths) => {
+                    info!(
+                        "Configuración en la carpeta `program data`: {}",
+                        storage_paths
+                    );
+                    self.storage = Some(Box::new(storage_paths));
+                }
+                Err(error) => {
+                    warn!(
+                        "no se ha podido crear la carpeta de configuración: {}",
+                        error
+                    );
+                }
+            }
+        }
+        if self.storage.is_none() {
+            self.storage = Some(Box::new(NullStoragePaths::new()));
+        }
+
+        self.storage.as_ref().unwrap().as_ref()
+    }
+
+    pub fn text(&mut self, key: &str) -> String {
+        if let Some(resource_manager) = &self.resource_manager {
+            resource_manager.text(key)
+        } else {
+            let resource_manager = ResourceManager::new(self.lang.as_ref());
+            let result = resource_manager.text(key);
+            self.resource_manager = Some(resource_manager);
+            result
+        }
+    }
+
+    pub fn resource_manager(&mut self) -> &ResourceManager {
+        if self.resource_manager.is_none() {
+            let resource_manager = ResourceManager::new(self.lang.as_ref());
+            self.resource_manager = Some(resource_manager);
+        }
+        self.resource_manager.as_ref().unwrap()
+    }
 }
 
 /// Print image information to console
 fn print_image_info(
-    info: &crate::app::image_service::ResolvedImageInfo,
+    info: &ImageInfo,
     folder_images: &FolderListing,
-    thumbnail_path: &Path,
+    storage_paths: &dyn AppStoragePaths,
 ) {
-    println!("Ruta: {:?}", info.file.folder().path().join(info.file.name()));
+    println!("Ruta: {:?}", info.file.path());
     println!("Carpeta: {:?}", info.file.folder());
     println!("Nombre del fichero: {:?}", info.file.name());
     println!("Tamaño: {} bytes", info.file.file_size());
-    println!("SHA-256: {}", &info.hash);
+    println!("SHA-256: {}", info.hash);
     println!("Dimensiones: {}x{}", info.width, info.height);
     println!("Tipo MIME: {}", info.mime_type);
-    println!("Base de datos: {:?}", info.storage_paths.database_file());
-    println!("Caché: {:?}", info.storage_paths.cache().path());
-    println!("Ruta de miniatura: {:?}", thumbnail_path);
+    println!("Base de datos: {:?}", storage_paths.database());
+    println!("Caché: {:?}", storage_paths.cache().path());
     println!("Archivos de la carpeta:");
     println!(
         "Orden: {}",
@@ -95,20 +181,27 @@ fn print_image_info(
     );
     for (index, file) in folder_images.files().enumerate() {
         let marker = if let Some(current_index) = folder_images.current_index()
-            && index == *current_index { ">" } else { " " };
+            && index == *current_index
+        {
+            ">"
+        } else {
+            " "
+        };
         println!("{marker} {}", file.name().to_string_lossy());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::app::config::AppStoragePaths;
+    use crate::storage::AppStoragePaths;
+    use crate::storage::file_system::FileStoragePaths;
     use std::path::Path;
-
+    use log::LevelFilter;
+    use super::*;
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
-        let paths = AppStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"));
+        let paths =
+            FileStoragePaths::new(Path::new(r"C:\Users\test\AppData\Local"), false).unwrap();
 
         assert_eq!(
             paths.database_file(),
@@ -118,5 +211,33 @@ mod tests {
             paths.cache().path(),
             Path::new(r"C:\Users\test\AppData\Local\One1mage\cache")
         );
+    }
+
+    #[test]
+    fn app_config_default() {
+        let config = AppConfig::default();
+        assert!(config.should_create_storage());
+        assert_eq!(config.lang(), "en");
+    }
+
+    #[test]
+    fn app_config_new() {
+        let config = AppConfig::new(false, "es".to_string(), LevelFilter::Off);
+        assert!(!config.should_create_storage());
+        assert_eq!(config.lang(), "es");
+    }
+
+    #[test]
+    fn resource_service_new() {
+        let service = ResourceManager::new("en");
+        assert_eq!(service.lang(), "en");
+    }
+
+    #[test]
+    fn resource_service_text_fallback() {
+        let service = ResourceManager::new("en");
+        // Non-existent key should return the key itself
+        let result = service.text("non_existent_key");
+        assert_eq!(result, "non_existent_key");
     }
 }

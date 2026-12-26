@@ -14,7 +14,7 @@ use windows::Win32::UI::Shell::StrCmpLogicalW;
 use windows::core::PCWSTR;
 
 /// Compara dos rutas de forma case-insensitive usando CompareStringOrdinal de Windows.
-/// 
+///
 /// Canonicaliza ambas rutas antes de comparar.
 pub fn compare_paths_ignore_case(left: &Path, right: &Path) -> io::Result<bool> {
     let left = fs::canonicalize(left)?;
@@ -26,7 +26,7 @@ pub fn compare_paths_ignore_case(left: &Path, right: &Path) -> io::Result<bool> 
 }
 
 /// Compara dos nombres de archivo usando ordenamiento natural de Windows (StrCmpLogicalW).
-/// 
+///
 /// Este es el mismo ordenamiento que usa el Explorador de Windows.
 pub fn compare_names_natural(left: &OsStr, right: &OsStr) -> std::cmp::Ordering {
     let left_wide = left.encode_wide().chain([0]).collect::<Vec<_>>();
@@ -65,8 +65,17 @@ mod tests {
 
     #[test]
     fn os_strs_equal_ignore_case_works() {
-        assert!(os_strs_equal_ignore_case(OsStr::new("FILE.TXT"), OsStr::new("file.txt")));
-        assert!(os_strs_equal_ignore_case(OsStr::new("Image.JPG"), OsStr::new("image.jpg")));
-        assert!(!os_strs_equal_ignore_case(OsStr::new("file1.txt"), OsStr::new("file2.txt")));
+        assert!(os_strs_equal_ignore_case(
+            OsStr::new("FILE.TXT"),
+            OsStr::new("file.txt")
+        ));
+        assert!(os_strs_equal_ignore_case(
+            OsStr::new("Image.JPG"),
+            OsStr::new("image.jpg")
+        ));
+        assert!(!os_strs_equal_ignore_case(
+            OsStr::new("file1.txt"),
+            OsStr::new("file2.txt")
+        ));
     }
 }

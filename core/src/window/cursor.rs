@@ -3,7 +3,6 @@
 //! Provides utilities for loading and managing standard cursors.
 
 use windows::{
-    Win32::Foundation::HWND,
     Win32::UI::WindowsAndMessaging::{IDC_ARROW, IDC_HAND, LoadCursorW, SetCursor},
     core::Result,
 };
@@ -21,15 +20,19 @@ impl StandardCursors {
         let hand = unsafe { LoadCursorW(None, IDC_HAND)? };
         Ok(Self { arrow, hand })
     }
-    
+
     /// Set the cursor for the current thread
     pub fn set_arrow(&self) {
-        unsafe { SetCursor(self.arrow); }
+        unsafe {
+            SetCursor(self.arrow);
+        }
     }
-    
+
     /// Set the hand cursor for the current thread
     pub fn set_hand(&self) {
-        unsafe { SetCursor(self.hand); }
+        unsafe {
+            SetCursor(self.hand);
+        }
     }
 }
 

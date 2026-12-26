@@ -1,29 +1,30 @@
 //! Manejo de archivos y carpetas de imagen.
-//! 
+//!
 //! Este módulo proporciona las estructuras principales para trabajar con archivos
 //! de imagen en el sistema de archivos:
-//! 
+//!
 //! - [`FolderInfo`]: Información sobre una carpeta (ruta, nombre canónico).
 //! - [`FileInfo`]: Información sobre un archivo de imagen (metadatos, tipo MIME, carpeta).
 //! - [`FolderListing`]: Listado de imágenes en una carpeta con orden opcional del Explorador.
-//! 
+//!
 //! El módulo se integra con el Explorador de Windows a través del submódulo [`shell`]
 //! para obtener el orden visual de los archivos tal como los ve el usuario.
 
 use crate::mime_type;
 use crate::shell::{compare_names_natural, os_strs_equal_ignore_case};
 
+use crate::shell::explorer::ShellFolder;
+use image::RgbaImage;
 use mime_type::MimeType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
-use std::{fs, io};
+use std::path::{Path, PathBuf};
 use std::slice::Iter;
-use crate::shell::explorer::ShellFolder;
+use std::{fs, io};
 
 /// Información sobre una carpeta del sistema de archivos.
-/// 
+///
 /// Contiene la ruta original y un nombre canónico (minúsculas) para comparaciones
 /// case-insensitive en Windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +36,7 @@ pub struct FolderInfo {
 }
 
 /// Información sobre un archivo de imagen.
-/// 
+///
 /// Incluye metadatos del archivo, tipo MIME esperado basado en la extensión,
 /// y referencia a la carpeta contenedora.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +54,7 @@ pub struct FileInfo {
 }
 
 /// Listado de archivos de imagen en una carpeta con orden opcional del Explorador.
-/// 
+///
 /// Proporciona acceso a los archivos de imagen soportados en una carpeta,
 /// opcionalmente ordenados según la vista actual del Explorador de Windows.
 pub struct FolderListing {
@@ -69,7 +70,7 @@ pub struct FolderListing {
 
 impl FileInfo {
     /// Crea un `FileInfo` desde una ruta de archivo.
-    /// 
+    ///
     /// Valida que la ruta apunte a un archivo existente y que tenga una extensión
     /// de imagen soportada (.jpg, .jpeg, .jpe, .jfif, .png).
     pub fn from_path(path: &Path) -> io::Result<FileInfo> {
@@ -85,8 +86,7 @@ impl FileInfo {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap();
         let folder_info = FolderInfo::from_path(folder)?;
-        let file_name: OsString = path.file_name().unwrap()
-            .to_os_string();
+        let file_name: OsString = path.file_name().unwrap().to_os_string();
         folder_info.get_file(&file_name)
     }
 
@@ -110,25 +110,45 @@ impl FileInfo {
         &self.name
     }
 
+    pub fn path(&self) -> PathBuf {
+        self.folder().path().join(self.name())
+    }
+
     /// Obtiene el tamaño del archivo en bytes.
     pub fn file_size(&self) -> u64 {
         self.file_size
     }
 
-    /// Ordena una lista de archivos según el orden del Explorador y/o orden natural.
-    /// 
+    pub fn load_image(&self) -> Result<(RgbaImage, Vec<u8>), io::Error> {
+        let bytes: Vec<u8> = fs::read(self.path())?;
+        // Decode image to RGBA
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "no se pudo decodificar '{}': {error}",
+                        self.path().display()
+                    ),
+                )
+            })?
+            .into_rgba8();
+        Ok((image, bytes))
+    }
+    /// Ordena una lista de archivos según el orden del Explorador y/u orden natural.
+    ///
     /// # Argumentos
     /// * `files` - Lista mutable de archivos a ordenar.
     /// * `order` - Orden opcional desde el Explorador de Windows (nombres de archivo en orden visual).
     /// * `selected_file` - Archivo opcional para encontrar su índice tras el ordenamiento.
-    /// 
+    ///
     /// # Retorna
     /// Índice del `selected_file` en la lista ordenada, o 0 si no se proporciona,
     /// o `None` si la lista está vacía.
     pub fn sort(
         files: &mut [FileInfo],
         order: Option<&[OsString]>,
-        selected_file: Option<FileInfo>
+        selected_file: Option<FileInfo>,
     ) -> Option<usize> {
         let positions = order.map(|names| {
             names
@@ -147,14 +167,13 @@ impl FileInfo {
                 Some((None, Some(_))) => Ordering::Greater,
                 Some((None, None)) | None => Ordering::Equal,
             }
-                .then_with(|| compare_names_natural(&left.name, &right.name))
+            .then_with(|| compare_names_natural(&left.name, &right.name))
         });
 
         if let Some(selected) = selected_file {
-            files.iter()
-                .position(|item|
-                    os_strs_equal_ignore_case(&item.name, &selected.name)
-                )
+            files
+                .iter()
+                .position(|item| os_strs_equal_ignore_case(&item.name, &selected.name))
         } else if !files.is_empty() {
             Some(0)
         } else {
@@ -165,7 +184,7 @@ impl FileInfo {
 
 impl FolderInfo {
     /// Crea un `FolderInfo` desde una ruta de carpeta.
-    /// 
+    ///
     /// Valida que la ruta exista y sea un directorio. Canonicaliza la ruta
     /// y genera un nombre canónico en minúsculas para comparaciones case-insensitive.
     pub fn from_path(path: &Path) -> io::Result<FolderInfo> {
@@ -200,12 +219,11 @@ impl FolderInfo {
     }
 
     /// Obtiene un `FileInfo` para un archivo dentro de esta carpeta.
-    /// 
+    ///
     /// Valida que el archivo exista y tenga una extensión de imagen soportada
     /// (.jpg, .jpeg, .jpe, .jfif, .png).
     pub fn get_file(&self, file_name: &OsString) -> io::Result<FileInfo> {
-        let path_buf = self.path.value()
-            .join(file_name);
+        let path_buf = self.path.value().join(file_name);
         let path: &Path = path_buf.as_path();
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() {
@@ -240,7 +258,7 @@ impl FolderInfo {
 
     /// Obtiene el nombre canónico de la carpeta (minúsculas).
     pub fn canonical_name(&self) -> &str {
-        &self.canonical_name.as_ref()
+        self.canonical_name.as_ref()
     }
 
     /// Obtiene la ruta original de la carpeta.
@@ -249,10 +267,10 @@ impl FolderInfo {
     }
 
     /// Obtiene el orden actual de archivos en el Explorador de Windows.
-    /// 
+    ///
     /// Consulta la vista activa del Explorador para obtener el orden visual
     /// de los archivos en esta carpeta.
-    /// 
+    ///
     /// # Retorna
     /// `Some(Vec<OsString>)` con los nombres en orden del Explorador,
     /// o `None` si no se puede determinar (ej. carpeta no abierta en el Explorador).
@@ -261,10 +279,10 @@ impl FolderInfo {
     }
 
     /// Recopila todos los archivos de imagen soportados en la carpeta.
-    /// 
+    ///
     /// Escanea el directorio y filtra solo archivos con extensiones de imagen
     /// soportadas, creando un `FileInfo` para cada uno.
-    /// 
+    ///
     /// # Retorna
     /// Vector de `FileInfo` para cada imagen encontrada, o error de I/O.
     fn collect_supported_files(&self) -> io::Result<Vec<FileInfo>> {
@@ -289,7 +307,7 @@ impl FolderInfo {
             }
             let file = match self.get_file(&name.to_os_string()) {
                 Ok(file) => file,
-                Err(_) => continue
+                Err(_) => continue,
             };
             files.push(file);
         }
@@ -300,24 +318,28 @@ impl FolderInfo {
 
 impl FolderListing {
     /// Crea un `FolderListing` desde un `FileInfo` existente.
-    /// 
+    ///
     /// Carga todos los archivos de imagen soportados en la misma carpeta,
     /// los ordena según el orden del Explorador (si está disponible) y
     /// establece el índice actual en el archivo proporcionado.
     pub fn from_file_info(file_info: &FileInfo) -> io::Result<FolderListing> {
         let mut files = file_info.folder.collect_supported_files()?;
         let explorer_order = file_info.folder.current_explorer_order();
-        let current_index = FileInfo::sort(&mut files, explorer_order.as_deref(), Some(file_info.clone()));
+        let current_index = FileInfo::sort(
+            &mut files,
+            explorer_order.as_deref(),
+            Some(file_info.clone()),
+        );
         Ok(FolderListing {
             folder: file_info.folder.clone(),
             files,
             used_explorer_order: explorer_order.is_some(),
-            current_index
+            current_index,
         })
     }
 
     /// Crea un `FolderListing` desde un `FolderInfo`.
-    /// 
+    ///
     /// Carga todos los archivos de imagen soportados en la carpeta,
     /// los ordena según el orden del Explorador (si está disponible) y
     /// establece el índice actual en el primer archivo (si hay alguno).
@@ -329,12 +351,12 @@ impl FolderListing {
             folder: folder_info,
             files,
             used_explorer_order: explorer_order.is_some(),
-            current_index
+            current_index,
         })
     }
 
     /// Crea un `FolderListing` desde una ruta (archivo o carpeta).
-    /// 
+    ///
     /// Si la ruta es un archivo, crea el listado para su carpeta contenedora
     /// y selecciona ese archivo. Si es una carpeta, crea el listado para
     /// esa carpeta y selecciona el primer archivo.
@@ -347,8 +369,7 @@ impl FolderListing {
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .unwrap();
             folder_info = FolderInfo::from_path(folder)?;
-            let file_name: OsString = path.file_name().unwrap()
-                .to_os_string();
+            let file_name: OsString = path.file_name().unwrap().to_os_string();
             let file_info: FileInfo = folder_info.get_file(&file_name)?;
             Self::from_file_info(&file_info)
         } else if metadata.is_dir() {
@@ -356,7 +377,10 @@ impl FolderListing {
             folder_info = FolderInfo::from_path(folder.as_path())?;
             Self::from_folder_info(folder_info)
         } else {
-            Err(io::Error::new(io::ErrorKind::InvalidInput, "ruta no válida"))
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ruta no válida",
+            ))
         }
     }
 
@@ -383,10 +407,10 @@ impl FolderListing {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::path::PathBuf;
     use crate::files::{FileInfo, FolderInfo};
     use crate::shell::explorer::ShellFolder;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
 
     impl FileInfo {
         pub fn sample_file(folder: &str, name: &str) -> FileInfo {
@@ -418,5 +442,4 @@ mod tests {
             }
         }
     }
-
 }

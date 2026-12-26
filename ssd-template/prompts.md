@@ -1,4 +1,4 @@
-## Prompts por fase
+# Prompts por fase
 
 |Fase|Prompt esencial|
 |---|---|

@@ -3,6 +3,10 @@ name = "one1mage"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "1mageViewer"
+path = "src/main.rs"
+
 [dependencies]
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
@@ -19,6 +23,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -28,10 +33,26 @@ windows = { version = "0.58", features = [
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",
-    "gif",
-    "bmp",
-    "tiff",
+    "dds",
 ] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+simplelog = "^0.12.0"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v5"] }
+log = "0.4.35"
+serde_json = "1.0.157"
+
+[[bench]]
+name = "carga_actual"
+harness = false
+
+[[bench]]
+name = "wic_carga"
+harness = false
+
+[[bench]]
+name = "preview_formatos"
+harness = false
+
+[dev-dependencies]
+tempfile = "3.8"

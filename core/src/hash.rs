@@ -14,7 +14,7 @@ pub struct SHA256(String);
 
 impl SHA256 {
     /// Create a new SHA256 from a hex string
-    /// 
+    ///
     /// Validates that the string is exactly 64 lowercase hexadecimal characters.
     pub fn new(hash: String) -> io::Result<Self> {
         if hash.len() != 64
@@ -30,15 +30,20 @@ impl SHA256 {
         }
         Ok(SHA256(hash.to_lowercase()))
     }
-    
+
     /// Compute SHA-256 hash of a file
     pub fn from_file(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
+        Self::from_reader(&mut file)
+    }
+
+    /// Compute SHA-256 hash of data
+    pub fn from_reader(reader: &mut dyn Read) -> io::Result<Self> {
         let mut hasher = Sha256Hasher::new();
         let mut buffer = [0; 64 * 1024];
 
         loop {
-            let bytes_read = file.read(&mut buffer)?;
+            let bytes_read = reader.read(&mut buffer)?;
             if bytes_read == 0 {
                 break;
             }
@@ -47,17 +52,17 @@ impl SHA256 {
 
         Ok(SHA256(format!("{:x}", hasher.finalize())))
     }
-    
+
     /// Get the full hash value
     pub fn value(&self) -> &str {
         &self.0
     }
-    
+
     /// Get first 2 characters (for sharding)
     pub fn first(&self) -> &str {
         &self.0[..2]
     }
-    
+
     /// Get remaining characters after first 2
     pub fn last(&self) -> &str {
         &self.0[2..]
@@ -73,7 +78,6 @@ impl Display for SHA256 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
     use std::io::Write;
     use tempfile::NamedTempFile;
 
@@ -96,7 +100,10 @@ mod tests {
         let mut temp = NamedTempFile::new().unwrap();
         temp.write_all(b"hello world").unwrap();
         let hash = SHA256::from_file(temp.path()).unwrap();
-        assert_eq!(hash.value(), "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
+        assert_eq!(
+            hash.value(),
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
     }
 
     #[test]

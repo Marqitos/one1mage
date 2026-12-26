@@ -4,33 +4,34 @@
 //! and AppWindow state management.
 
 use crate::renderer::d2d::Direct2DRenderer;
-use crate::window::{dpi, hit_test, cursor};
-use std::{ffi::c_void, io, path::Path};
+use crate::window::{cursor, hit_test};
+
+use std::ffi::c_void;
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::WM_MOUSELEAVE,
-            HiDpi::{GetDpiForWindow},
+            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-                DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-                HCURSOR, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
-                HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_HAND, IsZoomed, LoadCursorW,
-                MSG, PostMessageW, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED,
-                SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCCREATE,
-                WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
-                WS_OVERLAPPEDWINDOW,
+                GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT, PostMessageW,
+                PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, SWP_NOACTIVATE,
+                SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE,
+                WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
+                WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
     core::{Error, HSTRING, w},
 };
+
+/// Custom message for background image loading completion
+pub const WM_IMAGE_LOADED: u32 = WM_USER + 1;
 
 /// Application window state
 pub struct AppWindow {
@@ -44,6 +45,8 @@ pub struct AppWindow {
     pub last_reported_size: Option<(u32, u32, u32)>,
     pub failure: Option<String>,
     pub config: super::WindowConfig,
+    /// Channel receiver for background image loading
+    pub image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
 }
 
 impl AppWindow {
@@ -59,6 +62,14 @@ impl AppWindow {
         }
         if self.visible {
             self.report_size(width, height);
+        }
+        Ok(())
+    }
+
+    /// Update the displayed image
+    pub fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.update_image(image)?;
         }
         Ok(())
     }
@@ -94,6 +105,7 @@ impl AppWindow {
 pub fn create_window(
     config: &super::WindowConfig,
     image: image::RgbaImage,
+    image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
 ) -> windows::core::Result<(HWND, AppWindow)> {
     unsafe {
         let module = GetModuleHandleW(None)?;
@@ -102,7 +114,7 @@ pub fn create_window(
         let cursors = cursor::load_standard_cursors()?;
         let arrow_cursor = cursors.arrow;
         let hand_cursor = cursors.hand;
-        
+
         let window_class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
@@ -111,8 +123,8 @@ pub fn create_window(
             lpszClassName: class_name,
             ..Default::default()
         };
-        if unsafe { RegisterClassW(&window_class) } == 0 {
-            return Err(Error::from_win32().into());
+        if RegisterClassW(&window_class) == 0 {
+            return Err(Error::from_win32());
         }
 
         let mut state = Box::new(AppWindow {
@@ -126,26 +138,25 @@ pub fn create_window(
             last_reported_size: None,
             failure: None,
             config: config.clone(),
+            image_receiver,
         });
         let state_ptr = (&mut *state as *mut AppWindow).cast::<c_void>();
         let window_title = HSTRING::from(&config.title);
-        let hwnd = unsafe {
-            CreateWindowExW(
-                Default::default(),
-                class_name,
-                &window_title,
-                WS_OVERLAPPEDWINDOW,
-                windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-                windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-                config.width,
-                config.height,
-                None,
-                None,
-                instance,
-                Some(state_ptr.cast_const()),
-            )?
-        };
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(1);
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            class_name,
+            &window_title,
+            WS_OVERLAPPEDWINDOW,
+            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+            config.width,
+            config.height,
+            None,
+            None,
+            instance,
+            Some(state_ptr.cast_const()),
+        )?;
+        let dpi = GetDpiForWindow(hwnd).max(1);
         let (width, height) = client_size(hwnd)?;
         let renderer = Direct2DRenderer::new(hwnd, width.max(1), height.max(1), dpi, image)?;
         renderer.render(false)?;
@@ -153,9 +164,7 @@ pub fn create_window(
         state.dpi = dpi;
         state.visible = true;
 
-        unsafe {
-            let _ = ShowWindow(hwnd, if config.maximized { SW_SHOWMAXIMIZED } else { windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD(5) }); // SW_SHOW
-        }
+        let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
         state.update_size(hwnd)?;
 
         Ok((hwnd, *state))
@@ -192,6 +201,17 @@ unsafe extern "system" fn window_proc(
         }
 
         match message {
+            WM_IMAGE_LOADED => {
+                let state = &mut *state_ptr;
+                if let Some(receiver) = state.image_receiver.take()
+                    && let Ok(image) = receiver.try_recv()
+                    && let Some(renderer) = state.renderer.as_mut()
+                    && let Err(error) = renderer.update_image(image)
+                {
+                    state.record_failure(error);
+                }
+                LRESULT(0)
+            }
             WM_NCCALCSIZE => LRESULT(0),
             WM_NCHITTEST => {
                 if let Some(hit) = hit_test::hit_test(hwnd, &*state_ptr, lparam) {
@@ -227,7 +247,7 @@ unsafe extern "system" fn window_proc(
                 let _ = SetCursor(cursor);
                 if hovered && !state.tracking_mouse_leave {
                     let mut tracking = TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
                         hwndTrack: hwnd,
                         dwHoverTime: 0,
