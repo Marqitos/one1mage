@@ -452,6 +452,7 @@ mod tests {
         let preview = cache.preview(&info, 200, 200, None);
         assert!(preview.width() <= 200);
         assert!(preview.height() <= 200);
+        assert_eq!(preview.dimensions(), (200, 132));
         assert_eq!(
             cache.preview(&info, 200, 200, None).dimensions(),
             preview.dimensions()

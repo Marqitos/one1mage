@@ -3,7 +3,8 @@ use crate::MimeType;
 use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
 use crate::app::background_loader::BackgroundImageLoader;
-use crate::display::Display;
+use crate::display::{Display, DisplayHandle};
+use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
 use log::error;
 use std::error::Error;
 use std::ffi::OsString;
@@ -23,6 +24,20 @@ impl Viewer {
             program,
         }
     }
+}
+
+fn show_window(display: &mut Display) -> Result<DisplayHandle, Box<dyn Error>> {
+    display.show_window().map_err(|error| {
+        // No usable render backend (spec 001 RF-22): from Explorer,
+        // explain with a msgbox; from a console the error already
+        // reaches the log in `main` (RF-37).
+        if detect() == LaunchOrigin::Explorer {
+            show_message_box(
+                "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
+            );
+        }
+        Box::from(error) as Box<dyn Error>
+    })
 }
 
 fn existing_file_with_unsupported_extension(path: &PathBuf) -> bool {
@@ -49,7 +64,7 @@ impl AppRunner for Viewer {
                 // Unsupported extension: the window is already the place
                 // to explain it (spec 001 RF-11), not a pre-window msgbox.
                 let mut display = Display::default();
-                let mut handle = display.show_window()?;
+                let mut handle = show_window(&mut display)?;
                 handle.show_invalid_format()?;
                 return handle.run().map_err(|e| Box::from(e) as Box<dyn Error>);
             }
@@ -62,7 +77,7 @@ impl AppRunner for Viewer {
         // Show window using Display (without image initially)
         // - UI appears immediately!
         let mut display = Display::default();
-        let handle = display.show_window()?;
+        let handle = show_window(&mut display)?;
         let (preview_width, preview_height) = handle.preview_dimensions();
 
         // Get the sender for background thread to send data

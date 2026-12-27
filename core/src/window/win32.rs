@@ -4,7 +4,9 @@
 //! and AppWindow state management.
 
 use crate::app::LoadMessage;
-use crate::renderer::d2d::Direct2DRenderer;
+use crate::display::DisplayConfig;
+use crate::display::renderer_factory::DisplayRendererFactory;
+use crate::renderer::Renderer;
 use crate::window::message_loop::post_quit_message;
 use crate::window::{cursor, hit_test};
 
@@ -37,7 +39,7 @@ pub const WM_IMAGE_LOADED: u32 = WM_USER + 1;
 
 /// Application window state
 pub struct AppWindow {
-    pub renderer: Option<Direct2DRenderer>,
+    pub renderer: Option<Box<dyn Renderer>>,
     pub arrow_cursor: HCURSOR,
     pub hand_cursor: HCURSOR,
     pub dpi: u32,
@@ -60,7 +62,8 @@ impl AppWindow {
             && height > 0
             && let Some(renderer) = self.renderer.as_mut()
         {
-            renderer.resize(width, height, self.dpi, self.close_button_hovered)?;
+            renderer.resize(width, height, self.dpi)?;
+            renderer.render_with_hover(self.close_button_hovered)?;
         }
         if self.visible {
             self.report_size(width, height);
@@ -111,6 +114,7 @@ impl AppWindow {
 /// Create window class and window, return HWND and AppWindow
 pub fn create_window(
     config: &super::WindowConfig,
+    display_config: &DisplayConfig,
     image: image::RgbaImage,
     image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
 ) -> windows::core::Result<(HWND, Box<AppWindow>)> {
@@ -165,8 +169,15 @@ pub fn create_window(
         )?;
         let dpi = GetDpiForWindow(hwnd).max(1);
         let (width, height) = client_size(hwnd)?;
-        let renderer = Direct2DRenderer::new(hwnd, width.max(1), height.max(1), dpi, image)?;
-        renderer.render(false)?;
+        let renderer = DisplayRendererFactory::create_with_fallback(
+            display_config,
+            hwnd,
+            width.max(1),
+            height.max(1),
+            dpi,
+            image,
+        )?;
+        renderer.render()?;
         state.renderer = Some(renderer);
         state.dpi = dpi;
         state.visible = true;
@@ -187,6 +198,98 @@ pub fn client_size(hwnd: HWND) -> windows::core::Result<(u32, u32)> {
         (rect.right - rect.left).max(0) as u32,
         (rect.bottom - rect.top).max(0) as u32,
     ))
+}
+
+#[cfg(test)]
+pub(crate) struct TestWindow {
+    hwnd: HWND,
+    class_name: Vec<u16>,
+    instance: HINSTANCE,
+}
+
+#[cfg(test)]
+impl TestWindow {
+    pub(crate) fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
+            let _ = windows::Win32::UI::WindowsAndMessaging::UnregisterClassW(
+                windows::core::PCWSTR(self.class_name.as_ptr()),
+                self.instance,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn create_test_window() -> TestWindow {
+    create_test_window_with_size(100, 80)
+}
+
+#[cfg(test)]
+pub(crate) fn create_test_window_with_size(width: i32, height: i32) -> TestWindow {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use windows::Win32::UI::WindowsAndMessaging::{CW_USEDEFAULT, SW_SHOW};
+    use windows::core::PCWSTR;
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let module = unsafe { GetModuleHandleW(None) }.unwrap();
+    let instance = HINSTANCE(module.0);
+    let class_name = format!(
+        "One1mageTestWindow{}",
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    )
+    .encode_utf16()
+    .chain([0])
+    .collect::<Vec<_>>();
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(test_window_proc),
+        hInstance: instance,
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
+    assert_ne!(unsafe { RegisterClassW(&class) }, 0);
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            PCWSTR(class_name.as_ptr()),
+            w!("One1mage test window"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            width,
+            height,
+            None,
+            None,
+            instance,
+            None,
+        )
+    }
+    .unwrap();
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+    TestWindow {
+        hwnd,
+        class_name,
+        instance,
+    }
+}
+
+#[cfg(test)]
+unsafe extern "system" fn test_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 unsafe extern "system" fn window_proc(
@@ -253,7 +356,7 @@ unsafe extern "system" fn window_proc(
                 if hovered != state.close_button_hovered {
                     state.close_button_hovered = hovered;
                     if let Some(renderer) = state.renderer.as_ref()
-                        && let Err(error) = renderer.render(hovered)
+                        && let Err(error) = renderer.render_with_hover(hovered)
                     {
                         state.record_failure(error);
                     }
@@ -287,7 +390,7 @@ unsafe extern "system" fn window_proc(
                 if state.close_button_hovered {
                     state.close_button_hovered = false;
                     if let Some(renderer) = state.renderer.as_ref()
-                        && let Err(error) = renderer.render(false)
+                        && let Err(error) = renderer.render_with_hover(false)
                     {
                         state.record_failure(error);
                     }
@@ -333,7 +436,8 @@ unsafe extern "system" fn window_proc(
                 let mut paint = PAINTSTRUCT::default();
                 BeginPaint(hwnd, &mut paint);
                 if let Some(renderer) = (&*state_ptr).renderer.as_ref()
-                    && let Err(error) = renderer.render((&*state_ptr).close_button_hovered)
+                    && let Err(error) =
+                        renderer.render_with_hover((&*state_ptr).close_button_hovered)
                 {
                     (&mut *state_ptr).record_failure(error);
                 }
@@ -395,7 +499,12 @@ mod tests {
 
     #[test]
     fn create_window_executes_the_native_creation_path() {
-        let result = create_window(&WindowConfig::default(), image::RgbaImage::new(1, 1), None);
+        let result = create_window(
+            &WindowConfig::default(),
+            &DisplayConfig::default(),
+            image::RgbaImage::new(1, 1),
+            None,
+        );
         if let Ok((hwnd, _)) = result {
             unsafe {
                 let _ = DestroyWindow(hwnd);

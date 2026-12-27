@@ -32,9 +32,14 @@ impl DisplayRendererFactory {
             DisplayBackend::Direct2DComposition
         ) {
             println!("Display: Intentando Direct2D con DirectComposition...");
-            if let Ok(renderer) =
-                RendererFactoryTrait::try_create_direct2d(hwnd, width, height, dpi, image.clone())
-            {
+            if let Ok(renderer) = RendererFactoryTrait::try_create_direct2d_with_composition(
+                hwnd,
+                width,
+                height,
+                dpi,
+                image.clone(),
+                true,
+            ) {
                 println!("Display: Direct2D con DirectComposition creado exitosamente");
                 return Ok(Box::new(renderer));
             }
@@ -49,10 +54,14 @@ impl DisplayRendererFactory {
             DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition
         ) {
             println!("Display: Intentando Direct2D sin DirectComposition...");
-            // For now, same as above - in future could create without composition
-            if let Ok(renderer) =
-                RendererFactoryTrait::try_create_direct2d(hwnd, width, height, dpi, image.clone())
-            {
+            if let Ok(renderer) = RendererFactoryTrait::try_create_direct2d_with_composition(
+                hwnd,
+                width,
+                height,
+                dpi,
+                image.clone(),
+                false,
+            ) {
                 println!("Display: Direct2D creado exitosamente");
                 return Ok(Box::new(renderer));
             }
@@ -77,6 +86,7 @@ impl DisplayRendererFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::win32::create_test_window;
 
     #[test]
     fn force_software_creates_a_gdi_renderer() {
@@ -85,9 +95,11 @@ mod tests {
             ..DisplayConfig::default()
         };
 
+        let test_window = create_test_window();
+        let hwnd = test_window.hwnd();
         let renderer = DisplayRendererFactory::create_with_fallback(
             &config,
-            HWND::default(),
+            hwnd,
             100,
             80,
             96,
@@ -100,12 +112,37 @@ mod tests {
     }
 
     #[test]
-    fn preferred_composition_falls_back_to_gdi() {
-        let config = DisplayConfig::default();
+    fn force_software_rejects_an_invalid_hwnd() {
+        let config = DisplayConfig {
+            force_software: true,
+            ..DisplayConfig::default()
+        };
+
+        assert!(
+            DisplayRendererFactory::create_with_fallback(
+                &config,
+                HWND::default(),
+                100,
+                80,
+                96,
+                RgbaImage::new(1, 1),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn preferred_gdi_backend_creates_a_gdi_renderer() {
+        let config = DisplayConfig {
+            preferred_backend: DisplayBackend::Gdi,
+            ..DisplayConfig::default()
+        };
+        let test_window = create_test_window();
+        let hwnd = test_window.hwnd();
 
         let renderer = DisplayRendererFactory::create_with_fallback(
             &config,
-            HWND::default(),
+            hwnd,
             100,
             80,
             96,
@@ -114,9 +151,53 @@ mod tests {
         .unwrap();
 
         assert_eq!(renderer.size(), (100, 80));
-        assert_eq!(
-            DisplayRendererFactory::detect_backend(&config),
-            DisplayBackend::Direct2DComposition
-        );
+        assert_eq!(renderer.backend_name(), "Gdi");
+        assert_eq!(config.preferred_backend, DisplayBackend::Gdi);
+    }
+
+    #[test]
+    fn preferred_direct2d_backend_creates_direct2d_without_composition() {
+        let config = DisplayConfig {
+            preferred_backend: DisplayBackend::Direct2D,
+            ..DisplayConfig::default()
+        };
+        let test_window = create_test_window();
+        let hwnd = test_window.hwnd();
+        let (width, height) = crate::window::win32::client_size(hwnd).unwrap();
+
+        let renderer = DisplayRendererFactory::create_with_fallback(
+            &config,
+            hwnd,
+            width,
+            height,
+            96,
+            RgbaImage::new(1, 1),
+        )
+        .unwrap();
+
+        assert_eq!(renderer.backend_name(), "Direct2D");
+    }
+
+    #[test]
+    fn preferred_composition_backend_creates_direct2d_composition() {
+        let config = DisplayConfig {
+            preferred_backend: DisplayBackend::Direct2DComposition,
+            ..DisplayConfig::default()
+        };
+        let test_window = create_test_window();
+        let hwnd = test_window.hwnd();
+        let (width, height) = crate::window::win32::client_size(hwnd).unwrap();
+
+        let renderer = DisplayRendererFactory::create_with_fallback(
+            &config,
+            hwnd,
+            width,
+            height,
+            96,
+            RgbaImage::new(1, 1),
+        )
+        .unwrap();
+
+        assert_eq!(renderer.backend_name(), "Direct2DComposition");
     }
 }

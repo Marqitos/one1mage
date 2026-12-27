@@ -65,7 +65,7 @@
       (RF-27, RF-29, RF-31, RF-33, RF-35)
       Hecho cuando: tests/manual: tras la primera apertura quedan preview
       y (si Windows la tenía) miniatura en caché, y la reapertura las usa.
-- [ ] T10. Fallback de render completo: Direct2D sin DirectComposition
+- [x] T10. Fallback de render completo: Direct2D sin DirectComposition
       creado de verdad y renderer GDI que dibuja la imagen (no solo
       imprime); si ningún backend está disponible, msgbox de error.
       (RF-20, RF-21, RF-22)

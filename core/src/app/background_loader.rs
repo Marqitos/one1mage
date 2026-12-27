@@ -14,7 +14,7 @@ use crate::app::app_config::AppConfig;
 use crate::files::FileInfo;
 use crate::hash::SHA256;
 use crate::models::image_info::ImageInfo;
-use crate::wic::{decode_full, decode_scaled};
+use crate::wic::{decode_full, decode_scaled, fit_dimensions};
 use crate::window::win32::WM_IMAGE_LOADED;
 
 const PREFIX_LEN: usize = 64 * 1024;
@@ -26,7 +26,7 @@ pub enum LoadMessage {
     InvalidFormat,
 }
 
-fn read_file_bytes(file_info: &FileInfo) -> io::Result<(Vec<u8>, usize)> {
+fn read_file_prefix(file_info: &FileInfo) -> io::Result<(File, Vec<u8>, usize)> {
     let mut file = File::open(file_info.path())?;
     let mut prefix = [0; PREFIX_LEN];
     let mut prefix_len = 0;
@@ -39,10 +39,7 @@ fn read_file_bytes(file_info: &FileInfo) -> io::Result<(Vec<u8>, usize)> {
         prefix_len += bytes_read;
     }
 
-    let mut bytes = Vec::with_capacity(prefix_len);
-    bytes.extend_from_slice(&prefix[..prefix_len]);
-    file.read_to_end(&mut bytes)?;
-    Ok((bytes, prefix_len))
+    Ok((file, prefix[..prefix_len].to_vec(), prefix_len))
 }
 
 fn send_message(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, message: LoadMessage) -> bool {
@@ -93,15 +90,15 @@ impl BackgroundImageLoader {
             // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
             // posting the load-message notification to the owning UI thread.
             let hwnd = HWND(hwnd_value as *mut c_void);
-            let (bytes, prefix_len) = match read_file_bytes(&file_info) {
-                Ok(bytes) => bytes,
+            let (mut file, prefix, prefix_len) = match read_file_prefix(&file_info) {
+                Ok(result) => result,
                 Err(error) => {
                     warn!("no se pudo leer '{}': {error}", file_info.path().display());
                     invalid_format(&sender, hwnd);
                     return;
                 }
             };
-            let hash64k = SHA256::from_slice(&bytes[..prefix_len]);
+            let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
             let candidate = service.database().get_by_partial(&file_info, &hash64k);
             let mut sent_first_paint = false;
             if let Some(candidate) = &candidate {
@@ -114,8 +111,18 @@ impl BackgroundImageLoader {
                 // First paint from cache while the original is decoded
                 // and the full hash is verified (spec 001 RF-26/RF-30).
                 let cache = service.storage().cache();
-                let cached = cache.cached_preview(&candidate.hash, preview_width, preview_height);
+                let (cached_width, cached_height) = fit_dimensions(
+                    candidate.width,
+                    candidate.height,
+                    preview_width,
+                    preview_height,
+                );
+                let cached = cache.cached_preview(&candidate.hash, cached_width, cached_height);
                 if let Some(image) = cached {
+                    debug!(
+                        "Preview cacheada enviada como primer pintado para '{}'",
+                        file_info.path().display()
+                    );
                     if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
                         return;
                     }
@@ -137,6 +144,12 @@ impl BackgroundImageLoader {
                 }
             }
 
+            let mut bytes = prefix;
+            if let Err(error) = file.read_to_end(&mut bytes) {
+                warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                invalid_format(&sender, hwnd);
+                return;
+            }
             let bytes = Arc::<[u8]>::from(bytes);
             let hash_bytes = Arc::clone(&bytes);
             let hash_thread = std::thread::spawn(move || SHA256::from_slice(hash_bytes.as_ref()));
@@ -200,6 +213,12 @@ impl BackgroundImageLoader {
             // Generation after verification (spec 001 RF-27/RF-29): the
             // complete image is already visible, so this never delays it.
             let cache = service.storage().cache();
+            let (preview_width, preview_height) = fit_dimensions(
+                complete_for_preview.width(),
+                complete_for_preview.height(),
+                preview_width,
+                preview_height,
+            );
             if !cache.has_usable_cached_preview(&full_hash, preview_width, preview_height) {
                 let preview = image::imageops::resize(
                     &complete_for_preview,
@@ -240,6 +259,24 @@ mod tests {
     use log::LevelFilter;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    #[test]
+    fn read_prefix_leaves_the_remaining_file_bytes_unread() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let fixture = temp_dir.path().join("prefix.jpg");
+        let mut bytes = vec![0x5a; PREFIX_LEN + 10];
+        bytes[PREFIX_LEN..].copy_from_slice(b"remaining!");
+        std::fs::write(&fixture, &bytes).unwrap();
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+
+        let (mut file, prefix, prefix_len) = read_file_prefix(&file_info).unwrap();
+        let mut remaining = Vec::new();
+        file.read_to_end(&mut remaining).unwrap();
+
+        assert_eq!(prefix_len, PREFIX_LEN);
+        assert_eq!(prefix.len(), PREFIX_LEN);
+        assert_eq!(remaining, b"remaining!");
+    }
 
     #[test]
     fn begin_load_sends_a_decoded_image_for_a_valid_fixture() {
@@ -325,12 +362,12 @@ mod tests {
         database.store_image_file(candidate).unwrap();
     }
 
-    fn write_cached_preview(config: &AppConfig, hash: &SHA256) {
+    fn write_cached_preview(config: &AppConfig, hash: &SHA256, width: u32, height: u32) {
         let cache_path = AppService::new(config).storage().cache().path().clone();
-        let path = crate::storage::Cache::preview_path(&cache_path, hash, 200, 200);
+        let path = crate::storage::Cache::preview_path(&cache_path, hash, width, height);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut bytes = Vec::new();
-        for _ in 0..(200 * 200) {
+        for _ in 0..(width * height) {
             bytes.extend_from_slice(&[10, 20, 30, 255]);
         }
         std::fs::write(&path, bytes).unwrap();
@@ -342,7 +379,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let config = persistent_config(temp_dir.path());
         store_candidate(&config, &info);
-        write_cached_preview(&config, &info.hash);
+        write_cached_preview(&config, &info.hash, 200, 132);
 
         let file_info = info.file.clone();
         let loader = BackgroundImageLoader::new(&config);
@@ -352,7 +389,7 @@ mod tests {
         let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match first {
             LoadMessage::Scaled(image) => {
-                assert_eq!(image.dimensions(), (200, 200));
+                assert_eq!(image.dimensions(), (200, 132));
                 assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
             }
             _ => panic!("se esperaba la preview cacheada como primer pintado"),
@@ -378,7 +415,7 @@ mod tests {
         let mut candidate = info.clone();
         candidate.hash = wrong_hash.clone();
         store_candidate(&config, &candidate);
-        write_cached_preview(&config, &wrong_hash);
+        write_cached_preview(&config, &wrong_hash, 200, 132);
 
         let file_info = info.file.clone();
         let loader = BackgroundImageLoader::new(&config);
@@ -387,7 +424,7 @@ mod tests {
 
         let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match &first {
-            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 200)),
+            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
             _ => panic!("se esperaba la preview cacheada del candidato"),
         }
 
@@ -401,6 +438,25 @@ mod tests {
 
         let third = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(third, LoadMessage::Complete(_)));
+    }
+
+    #[test]
+    fn stretched_cached_preview_is_not_reused() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash, 200, 200);
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&info.file, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match first {
+            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
+            _ => panic!("se esperaba la preview real con proporción preservada"),
+        }
     }
 
     #[test]
@@ -427,36 +483,20 @@ mod tests {
         }
         assert!(saw_complete);
 
-        // Generation runs after sending Complete; poll briefly for any
-        // generated .bgra under the cache shard of this hash.
-        fn find_bgra(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    find_bgra(&path, out);
-                } else if path.extension().is_some_and(|e| e == "bgra") {
-                    out.push(path);
-                }
-            }
-        }
-        let shard = crate::storage::Cache::preview_root(&cache_root, &info.hash);
+        // Generation runs after sending Complete; poll briefly for the
+        // aspect-preserving preview path.
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        let mut generated = Vec::new();
-        while generated.is_empty() && std::time::Instant::now() < deadline {
-            find_bgra(&shard, &mut generated);
-            if generated.is_empty() {
+        while !preview_path.exists() && std::time::Instant::now() < deadline {
+            if !preview_path.exists() {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
         assert!(
-            !generated.is_empty(),
-            "se generó la preview en caché (esperada {preview_path:?}, shard {shard:?})"
+            preview_path.exists(),
+            "se generó la preview {preview_path:?}"
         );
 
-        let bytes = std::fs::read(&generated[0]).unwrap();
+        let bytes = std::fs::read(&preview_path).unwrap();
         assert!(!bytes.is_empty() && bytes.len().is_multiple_of(4));
     }
 }

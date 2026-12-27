@@ -39,6 +39,24 @@ pub fn classify_ancestors(ancestors: &[String]) -> LaunchOrigin {
     LaunchOrigin::Explorer
 }
 
+/// Show a simple error message box (used for failures that happen
+/// before a window exists, only when launched from Explorer).
+pub fn show_message_box(text: &str) {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    let mut title: Vec<u16> = "One1mage".encode_utf16().collect();
+    title.push(0);
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            None,
+            windows::core::PCWSTR(wide.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+            windows::Win32::UI::WindowsAndMessaging::MB_OK
+                | windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+        );
+    }
+}
+
 /// Collect ancestor executable names (closest first) by walking the
 /// parent chain from the current process. Best effort: any failure
 /// yields a shorter chain, and an empty chain classifies as Explorer.

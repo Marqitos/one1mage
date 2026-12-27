@@ -19,7 +19,7 @@ use windows::{
 ///
 /// Returns Ok(()) on normal exit, Err with failure message if the window
 /// recorded a failure, or Err with Windows error if GetMessage fails.
-pub fn run_message_loop(_hwnd: HWND, mut app_window: Box<AppWindow>) -> Result<()> {
+pub fn run_message_loop(_hwnd: HWND, app_window: &mut AppWindow) -> Result<()> {
     let mut message = MSG::default();
 
     loop {
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn run_message_loop_returns_after_a_quit_message() {
         post_quit_message(0);
-        let app_window = AppWindow {
+        let mut app_window = AppWindow {
             renderer: None,
             arrow_cursor: HCURSOR::default(),
             hand_cursor: HCURSOR::default(),
@@ -81,6 +81,6 @@ mod tests {
             image_receiver: None,
         };
 
-        assert!(run_message_loop(HWND::default(), Box::new(app_window)).is_ok());
+        assert!(run_message_loop(HWND::default(), &mut app_window).is_ok());
     }
 }

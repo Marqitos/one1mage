@@ -114,7 +114,12 @@ pub fn decode_full(bytes: &[u8]) -> io::Result<(RgbaImage, u32, u32)> {
     Ok((image, width, height))
 }
 
-fn fit_dimensions(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
+pub(crate) fn fit_dimensions(
+    width: u32,
+    height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32) {
     let scale = (max_width as f64 / width as f64)
         .min(max_height as f64 / height as f64)
         .min(1.0);

@@ -71,7 +71,7 @@ impl AppConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self::new(true, "en".to_string(), log::LevelFilter::Warn)
+        Self::new(true, "en".to_string(), log::LevelFilter::Debug)
     }
 }
 

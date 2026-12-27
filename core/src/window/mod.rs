@@ -14,6 +14,7 @@ pub mod message_loop;
 pub mod win32;
 
 use crate::app::LoadMessage;
+use crate::display::DisplayConfig;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -57,12 +58,15 @@ pub struct Window {
 impl Window {
     /// Create a new window without an image
     pub fn new(config: WindowConfig) -> Result<Self> {
-        Self::new_with_receiver(config, None)
+        Self::new_with_receiver(config, DisplayConfig::default(), None)
     }
 
-    /// Create a new window with an optional background image receiver
+    /// Create a new window with an optional background image receiver.
+    /// The renderer is created once, inside the native window, through
+    /// the display factory (composition / Direct2D / GDI fallback).
     pub fn new_with_receiver(
         config: WindowConfig,
+        display_config: DisplayConfig,
         image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
     ) -> Result<Self> {
         // Initialize DPI awareness
@@ -70,7 +74,8 @@ impl Window {
 
         // Create window class and window with a placeholder image (1x1 transparent)
         let placeholder_image = image::RgbaImage::new(1, 1);
-        let (hwnd, app_window) = win32::create_window(&config, placeholder_image, image_receiver)?;
+        let (hwnd, app_window) =
+            win32::create_window(&config, &display_config, placeholder_image, image_receiver)?;
 
         Ok(Self {
             hwnd,
@@ -103,9 +108,17 @@ impl Window {
         self.app_window.show_invalid_format()
     }
 
+    /// Backend name of the active renderer, if one was created.
+    pub fn backend_name(&self) -> Option<&'static str> {
+        self.app_window
+            .renderer
+            .as_deref()
+            .map(|renderer| renderer.backend_name())
+    }
+
     /// Run the message loop
-    pub fn run(self) -> Result<()> {
-        run_message_loop(self.hwnd, self.app_window)
+    pub fn run(mut self) -> Result<()> {
+        run_message_loop(self.hwnd, &mut self.app_window)
     }
 
     /// Get the window handle
