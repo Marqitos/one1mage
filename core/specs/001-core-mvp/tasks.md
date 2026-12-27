@@ -16,7 +16,7 @@
       `Err` (sin panic). (RF-1, RF-2, RF-3, RF-9, RF-36)
       Hecho cuando: tests con fixtures JPEG válido y corrupto en verde;
       la imagen devuelta conserva las dimensiones originales.
-- [ ] T4. Decodificación escalada con `IWICBitmapSourceTransform` al
+- [x] T4. Decodificación escalada con `IWICBitmapSourceTransform` al
       tamaño soportado más cercano dentro del área disponible y
       conversión del buffer nativo (BGR) a RGBA. (RF-3, RF-4, RF-5)
       Hecho cuando: test de escalada (dimensiones ≤ área, sin ampliar)
