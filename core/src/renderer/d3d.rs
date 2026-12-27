@@ -92,5 +92,20 @@ pub fn get_highest_supported_feature_level() -> Option<D3D_FEATURE_LEVEL> {
         D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_10_1,
         D3D_FEATURE_LEVEL_10_0,
-    ].into_iter().find(|&level| is_feature_level_supported(level))
+    ]
+    .into_iter()
+    .find(|&level| is_feature_level_supported(level))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d3d_device_helpers_execute_without_panicking() {
+        let _ = create_device();
+        let _ = create_device_with_feature_level(D3D_FEATURE_LEVEL_11_0);
+        let _ = is_feature_level_supported(D3D_FEATURE_LEVEL_11_0);
+        let _ = get_highest_supported_feature_level();
+    }
 }

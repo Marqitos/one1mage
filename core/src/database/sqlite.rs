@@ -34,7 +34,19 @@ CREATE TABLE IF NOT EXISTS image_files (
 );
 CREATE INDEX IF NOT EXISTS idx_image_files_image_id ON image_files(image_id);
 ";
-const CURRENT_SCHEMA_VERSION: i64 = 2;
+const PARTIAL_HASH_SCHEMA: &str = "
+ALTER TABLE images ADD COLUMN hash64k TEXT
+    CHECK(hash64k IS NULL OR (length(hash64k) = 64 AND hash64k NOT GLOB '*[^0-9a-f]*'));
+CREATE INDEX IF NOT EXISTS idx_images_size_partial_mime
+    ON images(file_size, hash64k, mime_type);
+";
+const CURRENT_SCHEMA_VERSION: i64 = 3;
+
+fn optional_hash64k(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<SHA256>> {
+    Ok(row
+        .get::<_, Option<String>>(index)?
+        .and_then(|value| SHA256::new(value).ok()))
+}
 
 fn image_id_from_hash(hash: &SHA256) -> String {
     let name = format!("1mage:sha256:{hash}");
@@ -72,6 +84,7 @@ impl SqliteImageDatabase {
             match schema_version {
                 0 => transaction.execute_batch(IMAGES_TABLE_SCHEMA)?,
                 1 => transaction.execute_batch(IMAGE_FILES_TABLE_SCHEMA)?,
+                2 => transaction.execute_batch(PARTIAL_HASH_SCHEMA)?,
                 _ => return Err(rusqlite::Error::InvalidQuery),
             }
             schema_version += 1;
@@ -101,7 +114,7 @@ impl ImageDatabase for SqliteImageDatabase {
         };
         let conn = self.connection.lock().unwrap();
         conn.query_row(
-            "SELECT i.hash, i.width, i.height, i.mime_type
+            "SELECT i.hash, i.width, i.height, i.mime_type, i.hash64k
                  FROM image_files AS f
                  JOIN images AS i ON i.id = f.image_id
                  WHERE f.folder = ?1 AND f.name = ?2 AND i.file_size = ?3",
@@ -114,12 +127,14 @@ impl ImageDatabase for SqliteImageDatabase {
                 Ok(ImageInfo {
                     file: file.clone(),
                     hash: SHA256::new(row.get(0)?).unwrap(),
+                    hash64k: optional_hash64k(row, 4)?,
                     width: row.get(1)?,
                     height: row.get(2)?,
                     mime_type: row.get(3)?,
                 })
             },
-        ).ok()
+        )
+        .ok()
     }
 
     fn get_by_hash(&self, file: &FileInfo, hash: &SHA256) -> Option<ImageInfo> {
@@ -129,7 +144,7 @@ impl ImageDatabase for SqliteImageDatabase {
         };
         let conn = self.connection.lock().unwrap();
         conn.query_row(
-            "SELECT width, height, mime_type
+            "SELECT width, height, mime_type, hash64k
                  FROM images
                  WHERE hash = ?1 AND file_size = ?2",
             params![hash.value(), file_size],
@@ -137,12 +152,39 @@ impl ImageDatabase for SqliteImageDatabase {
                 Ok(ImageInfo {
                     file: file.clone(),
                     hash: hash.clone(),
+                    hash64k: optional_hash64k(row, 3)?,
                     width: row.get(0)?,
                     height: row.get(1)?,
                     mime_type: row.get(2)?,
                 })
             },
-        ).ok()
+        )
+        .ok()
+    }
+
+    fn get_by_partial(&self, file: &FileInfo, hash64k: &SHA256) -> Option<ImageInfo> {
+        let file_size = match sqlite_file_size(file.file_size()) {
+            Ok(file_size) => file_size,
+            Err(_) => return None,
+        };
+        let conn = self.connection.lock().unwrap();
+        conn.query_row(
+            "SELECT hash, width, height, mime_type, hash64k
+                 FROM images
+                 WHERE file_size = ?1 AND hash64k = ?2 AND mime_type = ?3",
+            params![file_size, hash64k.value(), file.expected_mime_type()],
+            |row| {
+                Ok(ImageInfo {
+                    file: file.clone(),
+                    hash: SHA256::new(row.get(0)?).unwrap(),
+                    hash64k: optional_hash64k(row, 4)?,
+                    width: row.get(1)?,
+                    height: row.get(2)?,
+                    mime_type: row.get(3)?,
+                })
+            },
+        )
+        .ok()
     }
 
     fn add_file_location(
@@ -166,16 +208,18 @@ impl ImageDatabase for SqliteImageDatabase {
         let transaction = conn.unchecked_transaction()?;
 
         transaction.execute(
-            "INSERT INTO images (id, hash, file_size, width, height, mime_type)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(hash) DO NOTHING",
+            "INSERT INTO images (id, hash, file_size, width, height, mime_type, hash64k)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(hash) DO UPDATE SET
+                 hash64k = COALESCE(excluded.hash64k, images.hash64k)",
             params![
                 id,
                 image.hash.value(),
                 file_size,
                 i64::from(image.width),
                 i64::from(image.height),
-                image.mime_type
+                image.mime_type,
+                image.hash64k.as_ref().map(|h| h.value().to_owned())
             ],
         )?;
         Self::write_file_location(&transaction, image)?;
@@ -238,7 +282,7 @@ mod tests {
         fn new() -> Self {
             static NEXT_ID: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "one1mage-database-test-{}-{}.sqlite",
+                "one1mage-sqlite-test-{}-{}.sqlite",
                 std::process::id(),
                 NEXT_ID.fetch_add(1, Ordering::Relaxed)
             ));
@@ -256,6 +300,7 @@ mod tests {
         ImageInfo {
             file,
             hash: hash.clone(),
+            hash64k: None,
             width: 2,
             height: 3,
             mime_type: "image/png".to_owned(),
@@ -391,6 +436,116 @@ mod tests {
             )
             .unwrap();
         assert_eq!(linked_rows, 2);
+    }
+
+    #[test]
+    fn opening_a_version_two_database_migrates_to_three_without_losing_data() {
+        let temp_database = TemporaryDatabase::new();
+        {
+            let connection = Connection::open(&temp_database.0).unwrap();
+            connection
+                .execute_batch(&format!(
+                    "{}{}
+                     INSERT INTO images (id, hash, file_size, width, height, mime_type)
+                     VALUES ('existing-id',
+                             'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                             5, 2, 3, 'image/png');
+                     INSERT INTO image_files (folder, name, image_id)
+                     VALUES ('c:\\images', 'one.png', 'existing-id');
+                     PRAGMA user_version = 2;",
+                    IMAGES_TABLE_SCHEMA, IMAGE_FILES_TABLE_SCHEMA
+                ))
+                .unwrap();
+        }
+
+        let database = SqliteImageDatabase::open(&temp_database.0).unwrap();
+        let conn = database.connection();
+        let schema_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let image_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM images", [], |row| row.get(0))
+            .unwrap();
+        let file_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM image_files", [], |row| row.get(0))
+            .unwrap();
+        let partial_columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('images') WHERE name = 'hash64k'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let null_partials: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM images WHERE hash64k IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(image_count, 1);
+        assert_eq!(file_count, 1);
+        assert_eq!(partial_columns, 1);
+        assert_eq!(null_partials, 1);
+    }
+
+    #[test]
+    fn find_by_partial_requires_matching_size_partial_hash_and_mime() {
+        let temp_database = TemporaryDatabase::new();
+        let mut database = SqliteImageDatabase::open(&temp_database.0).unwrap();
+        let full_hash = SHA256::new("a".repeat(64)).unwrap();
+        let partial = SHA256::new("c".repeat(64)).unwrap();
+        let mut image = sample_image(FileInfo::sample_file(r"c:\images", "one.png"), &full_hash);
+        image.hash64k = Some(partial.clone());
+        database.store_image_file(&image).unwrap();
+
+        let duplicate_file = FileInfo::sample_file(r"c:\copies", "copy.png");
+        let found = database.get_by_partial(&duplicate_file, &partial).unwrap();
+        assert_eq!(found.hash, full_hash);
+        assert_eq!(found.hash64k, Some(partial.clone()));
+
+        let wrong_size = duplicate_file.with_file_size(duplicate_file.file_size() + 1);
+        assert!(database.get_by_partial(&wrong_size, &partial).is_none());
+
+        let wrong_partial = SHA256::new("d".repeat(64)).unwrap();
+        assert!(
+            database
+                .get_by_partial(&duplicate_file, &wrong_partial)
+                .is_none()
+        );
+
+        let jpeg_database_file = TemporaryDatabase::new();
+        let mut jpeg_database = SqliteImageDatabase::open(&jpeg_database_file.0).unwrap();
+        let mut jpeg_image =
+            sample_image(FileInfo::sample_file(r"c:\images", "one.png"), &full_hash);
+        jpeg_image.mime_type = "image/jpeg".to_owned();
+        jpeg_image.hash64k = Some(partial.clone());
+        jpeg_database.store_image_file(&jpeg_image).unwrap();
+        assert!(
+            jpeg_database
+                .get_by_partial(&duplicate_file, &partial)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn storing_a_verified_image_updates_its_partial_hash_association() {
+        let temp_database = TemporaryDatabase::new();
+        let mut database = SqliteImageDatabase::open(&temp_database.0).unwrap();
+        let full_hash = SHA256::new("a".repeat(64)).unwrap();
+        let partial = SHA256::new("c".repeat(64)).unwrap();
+        let mut image = sample_image(FileInfo::sample_file(r"c:\images", "one.png"), &full_hash);
+
+        database.store_image_file(&image).unwrap();
+        image.hash64k = Some(partial.clone());
+        database.store_image_file(&image).unwrap();
+
+        let duplicate_file = FileInfo::sample_file(r"c:\copies", "copy.png");
+        let found = database.get_by_partial(&duplicate_file, &partial).unwrap();
+        assert_eq!(found.hash, full_hash);
+        assert_eq!(found.hash64k, Some(partial));
     }
 
     #[test]

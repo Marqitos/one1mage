@@ -62,3 +62,18 @@ impl Drop for TaskMemWide {
 pub fn create_instance<T: Interface>(clsid: &windows::core::GUID) -> windows::core::Result<T> {
     unsafe { CoCreateInstance(clsid, None, CLSCTX_ALL) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Shell::{IShellWindows, ShellWindows};
+
+    #[test]
+    fn com_apartment_and_instance_creation_execute() {
+        let apartment = ComApartment::new();
+        if apartment.is_ok() {
+            let _ = create_instance::<IShellWindows>(&ShellWindows);
+        }
+        drop(apartment);
+    }
+}

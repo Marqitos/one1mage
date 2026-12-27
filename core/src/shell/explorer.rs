@@ -111,3 +111,31 @@ fn shell_item_path(item: &IShellItem) -> windows::core::Result<PathBuf> {
     let path = unsafe { display_name.0.to_string()? };
     Ok(PathBuf::from(path))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_folder_exposes_a_path_and_reads_explorer_order() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let folder = ShellFolder::from_path(temp_dir.path()).unwrap();
+
+        assert_eq!(folder.value(), temp_dir.path());
+        assert_eq!(
+            ShellFolder::new(temp_dir.path().to_path_buf()).value(),
+            temp_dir.path()
+        );
+        let _ = folder.get_explorer_order();
+        let _ = get_explorer_folder_order(temp_dir.path());
+    }
+
+    #[test]
+    fn shell_folder_rejects_a_file_path() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let file = temp_dir.path().join("file.txt");
+        fs::write(&file, b"content").unwrap();
+
+        assert!(ShellFolder::from_path(&file).is_err());
+    }
+}

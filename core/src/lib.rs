@@ -17,11 +17,13 @@ pub mod database;
 pub mod display;
 pub mod files;
 pub mod hash;
+pub mod launch_origin;
 pub mod mime_type;
 pub mod models;
 pub mod renderer;
 pub mod shell;
 pub mod storage;
+pub mod wic;
 pub mod window;
 
 // Re-export commonly used types

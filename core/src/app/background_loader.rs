@@ -1,13 +1,61 @@
 //! Background image loading service
 
 use image::RgbaImage;
-use log::debug;
-use std::sync::mpsc;
+use log::{debug, warn};
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::{self, Read};
+use std::sync::{Arc, mpsc};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::app::AppService;
 use crate::app::app_config::AppConfig;
 use crate::files::FileInfo;
+use crate::hash::SHA256;
 use crate::models::image_info::ImageInfo;
+use crate::wic::{decode_full, decode_scaled, fit_dimensions};
+use crate::window::win32::WM_IMAGE_LOADED;
+
+const PREFIX_LEN: usize = 64 * 1024;
+
+#[derive(Debug)]
+pub enum LoadMessage {
+    Scaled(RgbaImage),
+    Complete(RgbaImage),
+    InvalidFormat,
+}
+
+fn read_file_prefix(file_info: &FileInfo) -> io::Result<(File, Vec<u8>, usize)> {
+    let mut file = File::open(file_info.path())?;
+    let mut prefix = [0; PREFIX_LEN];
+    let mut prefix_len = 0;
+
+    while prefix_len < prefix.len() {
+        let bytes_read = file.read(&mut prefix[prefix_len..])?;
+        if bytes_read == 0 {
+            break;
+        }
+        prefix_len += bytes_read;
+    }
+
+    Ok((file, prefix[..prefix_len].to_vec(), prefix_len))
+}
+
+fn send_message(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, message: LoadMessage) -> bool {
+    if sender.send(message).is_err() {
+        return false;
+    }
+    // SAFETY: The HWND value is a valid window handle for the lifetime of the UI message loop.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_IMAGE_LOADED, WPARAM(0), LPARAM(0));
+    }
+    true
+}
+
+fn invalid_format(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND) {
+    send_message(sender, hwnd, LoadMessage::InvalidFormat);
+}
 
 /// Service for loading images in background thread
 pub struct BackgroundImageLoader {
@@ -31,42 +79,424 @@ impl BackgroundImageLoader {
         file_info: &FileInfo,
         preview_width: u32,
         preview_height: u32,
-        sender: mpsc::Sender<RgbaImage>,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
     ) {
         let file_info = file_info.clone();
         let mut service = AppService::new(&self.config);
+        let hwnd_value = hwnd.0 as isize;
 
         std::thread::spawn(move || {
-            // Get database and image info first
-            let option_info = service.database().get_by_path(&file_info);
-
-            let _image_info = match option_info {
-                Some(image_info) => {
-                    // Load preview from cache
-                    debug!("Cargando imagen desde caché");
-                    let image = service.storage().cache().preview(
-                        &image_info,
-                        preview_width,
-                        preview_height,
-                        None,
-                    );
-                    // Send image to UI thread via channel
-                    let _ = sender.send(image);
-                    image_info
+            // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
+            // posting the load-message notification to the owning UI thread.
+            let hwnd = HWND(hwnd_value as *mut c_void);
+            let (mut file, prefix, prefix_len) = match read_file_prefix(&file_info) {
+                Ok(result) => result,
+                Err(error) => {
+                    warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                    invalid_format(&sender, hwnd);
+                    return;
                 }
-                None => {
-                    // Load full image from file
-                    debug!("Cargando imagen desde archivo");
-                    let (image, bytes) = file_info.load_image().unwrap();
-                    // Send image to UI thread via channel
-                    let _ = sender.send(image);
-                    let image_info = ImageInfo::from_file_n_data(file_info, &bytes).unwrap();
-                    // TODO: Guardar información en BBDD
-                    image_info
+            };
+            let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
+            let candidate = service.database().get_by_partial(&file_info, &hash64k);
+            let mut sent_first_paint = false;
+            if let Some(candidate) = &candidate {
+                debug!(
+                    "Candidato probable encontrado para '{}': {}",
+                    file_info.path().display(),
+                    candidate.hash
+                );
+
+                // First paint from cache while the original is decoded
+                // and the full hash is verified (spec 001 RF-26/RF-30).
+                let cache = service.storage().cache();
+                let (cached_width, cached_height) = fit_dimensions(
+                    candidate.width,
+                    candidate.height,
+                    preview_width,
+                    preview_height,
+                );
+                let cached = cache.cached_preview(&candidate.hash, cached_width, cached_height);
+                if let Some(image) = cached {
+                    debug!(
+                        "Preview cacheada enviada como primer pintado para '{}'",
+                        file_info.path().display()
+                    );
+                    if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
+                        return;
+                    }
+                    sent_first_paint = true;
+                }
+            }
+
+            if !sent_first_paint {
+                // Transient 256x256 Windows preview as first paint
+                // while the original is decoded (spec 001 RF-30). The
+                // 64x64 thumbnail is for gallery boxes (spec 002), not
+                // for the main view. Cache-only, so this fails fast.
+                if let Some(thumb) =
+                    crate::storage::request_windows_thumbnail(&file_info.path(), 256)
+                    && let Some(image) = thumb.to_rgba_image()
+                    && !send_message(&sender, hwnd, LoadMessage::Scaled(image))
+                {
+                    return;
+                }
+            }
+
+            let mut bytes = prefix;
+            if let Err(error) = file.read_to_end(&mut bytes) {
+                warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                invalid_format(&sender, hwnd);
+                return;
+            }
+            let bytes = Arc::<[u8]>::from(bytes);
+            let hash_bytes = Arc::clone(&bytes);
+            let hash_thread = std::thread::spawn(move || SHA256::from_slice(hash_bytes.as_ref()));
+
+            let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
+                Ok(image) => image,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar la vista previa de '{}': {error}",
+                        file_info.path().display()
+                    );
+                    let _ = hash_thread.join();
+                    invalid_format(&sender, hwnd);
+                    return;
+                }
+            };
+            if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled)) {
+                let _ = hash_thread.join();
+                return;
+            }
+
+            let (complete, width, height) = match decode_full(&bytes) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar '{}': {error}",
+                        file_info.path().display()
+                    );
+                    let _ = hash_thread.join();
+                    invalid_format(&sender, hwnd);
+                    return;
+                }
+            };
+            let full_hash = match hash_thread.join() {
+                Ok(hash) => hash,
+                Err(_) => {
+                    invalid_format(&sender, hwnd);
+                    return;
                 }
             };
 
-            //let folder_images = FolderListing::from_file_info(&file_info);
+            let image_info = ImageInfo {
+                file: file_info.clone(),
+                hash: full_hash.clone(),
+                hash64k: Some(hash64k),
+                width,
+                height,
+                mime_type: file_info.expected_mime_type().to_string(),
+            };
+            let mut database = service.database().clone_box();
+            if let Err(error) = database.store_image_file(&image_info) {
+                warn!(
+                    "no se pudo guardar la asociación de '{}': {error}",
+                    file_info.path().display()
+                );
+            }
+
+            let complete_for_preview = complete.clone();
+            send_message(&sender, hwnd, LoadMessage::Complete(complete));
+
+            // Generation after verification (spec 001 RF-27/RF-29): the
+            // complete image is already visible, so this never delays it.
+            let cache = service.storage().cache();
+            let (preview_width, preview_height) = fit_dimensions(
+                complete_for_preview.width(),
+                complete_for_preview.height(),
+                preview_width,
+                preview_height,
+            );
+            if !cache.has_usable_cached_preview(&full_hash, preview_width, preview_height) {
+                let preview = image::imageops::resize(
+                    &complete_for_preview,
+                    preview_width,
+                    preview_height,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                if let Err(error) = cache.save_preview(&full_hash, &preview) {
+                    warn!(
+                        "no se pudo guardar la vista previa de '{}': {error}",
+                        file_info.path().display()
+                    );
+                }
+            }
+
+            // Gallery thumbnail (64x64), requested fresh for saving:
+            // the transient 256x256 preview above is never cached.
+            let thumbnail_to_save =
+                crate::storage::request_windows_thumbnail(&file_info.path(), 64);
+            if let Some(thumb) = thumbnail_to_save
+                && thumb.width == 64
+                && thumb.height == 64
+                && let Err(error) = cache.save_thumbnail(&full_hash, &thumb)
+            {
+                warn!(
+                    "no se pudo guardar la miniatura de '{}': {error}",
+                    file_info.path().display()
+                );
+            }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::app_config::AppConfig;
+    use log::LevelFilter;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[test]
+    fn read_prefix_leaves_the_remaining_file_bytes_unread() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let fixture = temp_dir.path().join("prefix.jpg");
+        let mut bytes = vec![0x5a; PREFIX_LEN + 10];
+        bytes[PREFIX_LEN..].copy_from_slice(b"remaining!");
+        std::fs::write(&fixture, &bytes).unwrap();
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+
+        let (mut file, prefix, prefix_len) = read_file_prefix(&file_info).unwrap();
+        let mut remaining = Vec::new();
+        file.read_to_end(&mut remaining).unwrap();
+
+        assert_eq!(prefix_len, PREFIX_LEN);
+        assert_eq!(prefix.len(), PREFIX_LEN);
+        assert_eq!(remaining, b"remaining!");
+    }
+
+    #[test]
+    fn begin_load_sends_a_decoded_image_for_a_valid_fixture() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        let scaled = match message {
+            LoadMessage::Scaled(image) => image,
+            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la vista previa escalada")
+            }
+        };
+        assert!(scaled.width() <= 200);
+        assert!(scaled.height() <= 200);
+
+        // A transient Windows thumbnail may arrive as an extra Scaled
+        // message before the decoded scaled image; drain until Complete.
+        loop {
+            let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+            match message {
+                LoadMessage::Complete(image) => {
+                    assert!(image.width() > 0);
+                    assert!(image.height() > 0);
+                    break;
+                }
+                LoadMessage::Scaled(_) => continue,
+                LoadMessage::InvalidFormat => panic!("se esperaba la imagen completa"),
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_sends_invalid_format_for_corrupt_image() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let fixture = temp_dir.path().join("corrupt.jpg");
+        std::fs::write(&fixture, b"not an image").unwrap();
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(message, LoadMessage::InvalidFormat));
+    }
+
+    fn fixture_info() -> (PathBuf, ImageInfo) {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let bytes = std::fs::read(&fixture).unwrap();
+        let info = ImageInfo::from_file_n_data(file_info, &bytes).unwrap();
+        (fixture, info)
+    }
+
+    fn persistent_config(root: &std::path::Path) -> AppConfig {
+        AppConfig::with_custom_storage(true, "en".to_string(), LevelFilter::Off, root.to_path_buf())
+    }
+
+    fn store_candidate(config: &AppConfig, candidate: &ImageInfo) {
+        let mut database = AppService::new(config).database().clone_box();
+        database.store_image_file(candidate).unwrap();
+    }
+
+    fn write_cached_preview(config: &AppConfig, hash: &SHA256, width: u32, height: u32) {
+        let cache_path = AppService::new(config).storage().cache().path().clone();
+        let path = crate::storage::Cache::preview_path(&cache_path, hash, width, height);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        for _ in 0..(width * height) {
+            bytes.extend_from_slice(&[10, 20, 30, 255]);
+        }
+        std::fs::write(&path, bytes).unwrap();
+    }
+
+    #[test]
+    fn cached_preview_is_the_first_paint_for_a_probable_candidate() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash, 200, 132);
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match first {
+            LoadMessage::Scaled(image) => {
+                assert_eq!(image.dimensions(), (200, 132));
+                assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
+            }
+            _ => panic!("se esperaba la preview cacheada como primer pintado"),
+        }
+
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            if matches!(message, LoadMessage::Complete(_)) {
+                saw_complete = true;
+                break;
+            }
+        }
+        assert!(saw_complete);
+    }
+
+    #[test]
+    fn hash_mismatch_replaces_the_cached_preview_with_the_decoded_image() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+
+        let wrong_hash = SHA256::new("e".repeat(64)).unwrap();
+        let mut candidate = info.clone();
+        candidate.hash = wrong_hash.clone();
+        store_candidate(&config, &candidate);
+        write_cached_preview(&config, &wrong_hash, 200, 132);
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match &first {
+            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
+            _ => panic!("se esperaba la preview cacheada del candidato"),
+        }
+
+        let second = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match second {
+            LoadMessage::Scaled(image) => {
+                assert_ne!(image.dimensions(), (200, 200));
+            }
+            _ => panic!("se esperaba la imagen escalada real tras el mismatch"),
+        }
+
+        let third = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(third, LoadMessage::Complete(_)));
+    }
+
+    #[test]
+    fn stretched_cached_preview_is_not_reused() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash, 200, 200);
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&info.file, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match first {
+            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
+            _ => panic!("se esperaba la preview real con proporción preservada"),
+        }
+    }
+
+    #[test]
+    fn first_open_generates_a_loadable_cached_preview_after_verification() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+
+        // 4928x3264 resized into a 200x200 box keeps aspect: 200x132.
+        let cache_root = AppService::new(&config).storage().cache().path().clone();
+        let preview_path = crate::storage::Cache::preview_path(&cache_root, &info.hash, 200, 132);
+        assert!(!preview_path.exists());
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&info.file, 200, 200, HWND::default(), sender);
+
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            if matches!(message, LoadMessage::Complete(_)) {
+                saw_complete = true;
+                break;
+            }
+        }
+        assert!(saw_complete);
+
+        // Generation runs after sending Complete; poll briefly for the
+        // aspect-preserving preview path.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !preview_path.exists() && std::time::Instant::now() < deadline {
+            if !preview_path.exists() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        assert!(
+            preview_path.exists(),
+            "se generó la preview {preview_path:?}"
+        );
+
+        let bytes = std::fs::read(&preview_path).unwrap();
+        assert!(!bytes.is_empty() && bytes.len().is_multiple_of(4));
     }
 }

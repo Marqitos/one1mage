@@ -10,10 +10,8 @@ pub mod d3d;
 pub mod dxgi;
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D::{ 
-    D3D_FEATURE_LEVEL_10_0,
-    D3D_FEATURE_LEVEL_10_1,
-    D3D_FEATURE_LEVEL_11_0
+use windows::Win32::Graphics::Direct3D::{
+    D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
 };
 use windows::core::Result;
 
@@ -79,6 +77,23 @@ pub trait Renderer {
 
     /// Get current DPI
     fn dpi(&self) -> u32;
+
+    /// Render a frame honoring the close-button hover state.
+    /// Default delegates to `render`.
+    fn render_with_hover(&self, _close_button_hovered: bool) -> Result<()> {
+        self.render()
+    }
+
+    /// Switch the window status to the invalid-format text.
+    /// Default is a no-op for renderers without status text.
+    fn set_invalid_format(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Backend name for diagnostics (`Direct2DComposition`, `Direct2D`, `Gdi`).
+    fn backend_name(&self) -> &'static str {
+        "unknown"
+    }
 }
 
 /// Factory for creating renderers with fallback support
@@ -93,11 +108,26 @@ impl RendererFactory {
         dpi: u32,
         image: image::RgbaImage,
     ) -> Result<Direct2DRenderer> {
-        Direct2DRenderer::new(hwnd, width, height, dpi, image)
+        Self::try_create_direct2d_with_composition(hwnd, width, height, dpi, image, true)
     }
 
-    /// Create a renderer with automatic fallback
-    /// Tries Direct2D first, falls back to GDI if unavailable
+    /// Try to create a Direct2D renderer, optionally presenting through
+    /// DirectComposition. Without composition the swap chain is bound
+    /// directly to the HWND (true Direct2D-without-composition path).
+    pub fn try_create_direct2d_with_composition(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        image: image::RgbaImage,
+        use_composition: bool,
+    ) -> Result<Direct2DRenderer> {
+        Direct2DRenderer::new_with_composition(hwnd, width, height, dpi, image, use_composition)
+    }
+
+    /// Create a renderer with automatic fallback: Direct2D with
+    /// composition, then without, then an error (the display layer
+    /// adds the GDI fallback on top of this).
     pub fn create_with_fallback(
         hwnd: HWND,
         width: u32,
@@ -105,15 +135,52 @@ impl RendererFactory {
         dpi: u32,
         image: image::RgbaImage,
     ) -> Result<Box<dyn Renderer>> {
-        // Try Direct2D first
-        if let Ok(renderer) = Self::try_create_direct2d(hwnd, width, height, dpi, image) {
+        if let Ok(renderer) = Self::try_create_direct2d_with_composition(
+            hwnd,
+            width,
+            height,
+            dpi,
+            image.clone(),
+            true,
+        ) {
+            return Ok(Box::new(renderer));
+        }
+        if let Ok(renderer) =
+            Self::try_create_direct2d_with_composition(hwnd, width, height, dpi, image, false)
+        {
             return Ok(Box::new(renderer));
         }
 
-        // Fallback to GDI renderer (to be implemented)
         Err(windows::core::Error::new(
             windows::core::HRESULT(0x80004005u32 as i32),
             "No renderer available",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_config_and_feature_levels_are_exposed() {
+        let config = RendererConfig::default();
+        assert!(config.use_composition);
+        assert_eq!(config.buffer_count, 2);
+        assert_eq!(D3DFeatureLevel::Level11_0.to_raw(), D3D_FEATURE_LEVEL_11_0);
+        assert_eq!(D3DFeatureLevel::Level10_1.to_raw(), D3D_FEATURE_LEVEL_10_1);
+        assert_eq!(D3DFeatureLevel::Level10_0.to_raw(), D3D_FEATURE_LEVEL_10_0);
+    }
+
+    #[test]
+    fn renderer_factory_returns_an_error_for_an_invalid_hwnd() {
+        let image = image::RgbaImage::new(1, 1);
+        assert!(
+            RendererFactory::try_create_direct2d(HWND::default(), 100, 80, 96, image.clone())
+                .is_err()
+        );
+        assert!(
+            RendererFactory::create_with_fallback(HWND::default(), 100, 80, 96, image).is_err()
+        );
     }
 }

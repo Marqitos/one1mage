@@ -1,8 +1,10 @@
 use crate::FileInfo;
+use crate::MimeType;
 use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
 use crate::app::background_loader::BackgroundImageLoader;
-use crate::display::Display;
+use crate::display::{Display, DisplayHandle};
+use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
 use log::error;
 use std::error::Error;
 use std::ffi::OsString;
@@ -24,6 +26,27 @@ impl Viewer {
     }
 }
 
+fn show_window(display: &mut Display) -> Result<DisplayHandle, Box<dyn Error>> {
+    display.show_window().map_err(|error| {
+        // No usable render backend (spec 001 RF-22): from Explorer,
+        // explain with a msgbox; from a console the error already
+        // reaches the log in `main` (RF-37).
+        if detect() == LaunchOrigin::Explorer {
+            show_message_box(
+                "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
+            );
+        }
+        Box::from(error) as Box<dyn Error>
+    })
+}
+
+fn existing_file_with_unsupported_extension(path: &PathBuf) -> bool {
+    std::fs::metadata(path)
+        .map(|metadata| metadata.is_file())
+        .unwrap_or(false)
+        && MimeType::image_mime_type_for_extension(path).is_none()
+}
+
 impl AppRunner for Viewer {
     fn config(&self) -> &AppConfig {
         &self.config
@@ -35,15 +58,26 @@ impl AppRunner for Viewer {
     fn run(&self) -> Result<(), Box<dyn Error>> {
         // Get folder info first
         // - doesn't need database
-        let file_info = FileInfo::from_path(&self.path).map_err(|error| {
-            error!("no se pudo inspeccionar '{}': {error}", self.path.display());
-            error
-        })?;
+        let file_info = match FileInfo::from_path(&self.path) {
+            Ok(file_info) => file_info,
+            Err(_) if existing_file_with_unsupported_extension(&self.path) => {
+                // Unsupported extension: the window is already the place
+                // to explain it (spec 001 RF-11), not a pre-window msgbox.
+                let mut display = Display::default();
+                let mut handle = show_window(&mut display)?;
+                handle.show_invalid_format()?;
+                return handle.run().map_err(|e| Box::from(e) as Box<dyn Error>);
+            }
+            Err(error) => {
+                error!("no se pudo inspeccionar '{}': {error}", self.path.display());
+                return Err(Box::from(error));
+            }
+        };
 
         // Show window using Display (without image initially)
         // - UI appears immediately!
         let mut display = Display::default();
-        let handle = display.show_window()?;
+        let handle = show_window(&mut display)?;
         let (preview_width, preview_height) = handle.preview_dimensions();
 
         // Get the sender for background thread to send data
@@ -55,11 +89,63 @@ impl AppRunner for Viewer {
         // Create background image loader
         let background_loader = BackgroundImageLoader::new(&self.config);
         // Load image in background and send to UI thread
-        background_loader.begin_load(&file_info, preview_width, preview_height, image_sender);
+        background_loader.begin_load(
+            &file_info,
+            preview_width,
+            preview_height,
+            handle.hwnd(),
+            image_sender,
+        );
 
         // Run the message loop - UI is responsive immediately!
         handle.run()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use log::LevelFilter;
+
+    #[test]
+    fn viewer_exposes_config_and_program() {
+        let config = AppConfig::new(false, "es".to_string(), LevelFilter::Off);
+        let viewer = Viewer::new(
+            OsString::from("1mageViewer"),
+            config,
+            PathBuf::from(r"C:\missing.jpg"),
+        );
+
+        assert_eq!(viewer.program(), &OsString::from("1mageViewer"));
+        assert_eq!(viewer.config().lang(), "es");
+    }
+
+    #[test]
+    fn viewer_run_returns_error_when_the_path_does_not_exist() {
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let viewer = Viewer::new(
+            OsString::from("1mageViewer"),
+            config,
+            PathBuf::from(r"C:\definitely-missing-one1mage.jpg"),
+        );
+
+        assert!(viewer.run().is_err());
+    }
+
+    #[test]
+    fn unsupported_extension_detection_requires_an_existing_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let gif = temp_dir.path().join("image.gif");
+        let jpg = temp_dir.path().join("image.jpg");
+        std::fs::write(&gif, b"GIF89a").unwrap();
+        std::fs::write(&jpg, b"jpeg").unwrap();
+
+        assert!(existing_file_with_unsupported_extension(&gif));
+        assert!(!existing_file_with_unsupported_extension(&jpg));
+        assert!(!existing_file_with_unsupported_extension(&PathBuf::from(
+            r"C:\missing.gif"
+        )));
     }
 }
