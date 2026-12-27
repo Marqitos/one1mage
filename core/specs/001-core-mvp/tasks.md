@@ -29,7 +29,7 @@
       (RF-7, RF-9, RF-11, RF-12, RNF lectura en una sola pasada)
       Hecho cuando: tests del loader con fixture válido (llega escalada y
       completa) y corrupto (llega formato inválido) en verde, sin unwrap.
-- [ ] T6. Estados de ventana: indicador de carga visible, texto de
+- [x] T6. Estados de ventana: indicador de carga visible, texto de
       formato no válido en la ventana principal, respuesta a
       redimensionado/DPI durante la carga y cierre en cualquier momento.
       (RF-7, RF-8, RF-11, RF-12, RF-25)

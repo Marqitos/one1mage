@@ -15,7 +15,7 @@ use windows::{
                 },
                 D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE,
                 D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
-                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1CreateDevice, ID2D1Bitmap1,
                 ID2D1Device, ID2D1DeviceContext, ID2D1Image, ID2D1SolidColorBrush,
             },
@@ -31,6 +31,13 @@ use windows::{
                 DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
                 IDCompositionVisual,
             },
+            DirectWrite::{
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFontCollection,
+                IDWriteTextFormat,
+            },
             Dxgi::{
                 Common::{
                     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
@@ -43,7 +50,7 @@ use windows::{
             },
         },
     },
-    core::Interface,
+    core::{Interface, w},
 };
 
 use super::{CLOSE_BUTTON_RADIUS_DIP, IMAGE_MARGIN_DIP};
@@ -68,6 +75,25 @@ pub struct Direct2DRenderer {
     height: u32,
     dpi: u32,
     close_button_hovered: bool,
+    status: WindowStatus,
+    text_format: IDWriteTextFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowStatus {
+    Loading,
+    Image,
+    InvalidFormat,
+}
+
+impl WindowStatus {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Loading => "Cargando...",
+            Self::Image => "",
+            Self::InvalidFormat => "El formato del archivo no es válido",
+        }
+    }
 }
 
 impl Direct2DRenderer {
@@ -195,6 +221,7 @@ impl Direct2DRenderer {
                 None,
             )
         }?;
+        let text_format = Self::create_text_format()?;
 
         Ok(Self {
             _d3d_device: d3d_device,
@@ -215,6 +242,8 @@ impl Direct2DRenderer {
             height,
             dpi,
             close_button_hovered: false,
+            status: WindowStatus::Loading,
+            text_format,
         })
     }
 
@@ -255,6 +284,7 @@ impl Direct2DRenderer {
         self.image_bitmap = image_bitmap;
         self.image_width = image_width;
         self.image_height = image_height;
+        self.status = WindowStatus::Image;
 
         // Re-render with the new image
         self.render(self.close_button_hovered)
@@ -331,20 +361,34 @@ impl Direct2DRenderer {
                 b: 0.0,
                 a: 0.5,
             }));
-            if let Some(destination) = image_destination_rect(
-                width_dip,
-                self.height as f32 * scale,
-                self.image_width,
-                self.image_height,
-            ) {
-                self.context.DrawBitmap(
-                    &self.image_bitmap,
-                    Some(&destination),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                    None,
-                    None,
-                );
+            match self.status {
+                WindowStatus::Loading | WindowStatus::InvalidFormat => {
+                    Self::draw_status_text(
+                        &self.context,
+                        &self.text_format,
+                        &self.foreground_brush,
+                        width_dip,
+                        self.height as f32 * scale,
+                        self.status.text(),
+                    );
+                }
+                WindowStatus::Image => {
+                    if let Some(destination) = image_destination_rect(
+                        width_dip,
+                        self.height as f32 * scale,
+                        self.image_width,
+                        self.image_height,
+                    ) {
+                        self.context.DrawBitmap(
+                            &self.image_bitmap,
+                            Some(&destination),
+                            1.0,
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                            None,
+                            None,
+                        );
+                    }
+                }
             }
             draw_close_button(
                 &self.context,
@@ -359,9 +403,73 @@ impl Direct2DRenderer {
         Ok(())
     }
 
+    pub fn set_invalid_format(&mut self) -> windows::core::Result<()> {
+        self.status = WindowStatus::InvalidFormat;
+        self.render(self.close_button_hovered)
+    }
+
     /// Get current size in pixels
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    fn create_text_format() -> windows::core::Result<IDWriteTextFormat> {
+        let factory: windows::Win32::Graphics::DirectWrite::IDWriteFactory =
+            // SAFETY: DWriteCreateFactory returns a new shared factory owned here.
+            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }?;
+        let text_format = unsafe {
+            // SAFETY: The factory is valid and the font name and locale are static UTF-16 strings.
+            factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None::<&IDWriteFontCollection>,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                24.0,
+                w!("es-ES"),
+            )
+        }?;
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        }
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        }
+        Ok(text_format)
+    }
+
+    fn draw_status_text(
+        context: &ID2D1DeviceContext,
+        text_format: &IDWriteTextFormat,
+        brush: &ID2D1SolidColorBrush,
+        width: f32,
+        height: f32,
+        text: &str,
+    ) {
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        let rect = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: width,
+            bottom: height,
+        };
+        unsafe {
+            // SAFETY: The context, format, brush, and rectangle are valid for this draw call.
+            context.DrawText(
+                &text,
+                text_format,
+                &rect,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
     }
 
     /// Get current DPI
@@ -564,5 +672,15 @@ mod tests {
             Direct2DRenderer::new(HWND::default(), 100, 80, 96, image::RgbaImage::new(1, 1));
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn window_status_returns_the_expected_visible_text() {
+        assert_eq!(WindowStatus::Loading.text(), "Cargando...");
+        assert_eq!(WindowStatus::Image.text(), "");
+        assert_eq!(
+            WindowStatus::InvalidFormat.text(),
+            "El formato del archivo no es válido"
+        );
     }
 }

@@ -75,6 +75,13 @@ impl AppWindow {
         Ok(())
     }
 
+    pub fn show_invalid_format(&mut self) -> windows::core::Result<()> {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.set_invalid_format()?;
+        }
+        Ok(())
+    }
+
     fn report_size(&mut self, width: u32, height: u32) {
         let size = (width, height, self.dpi);
         if self.last_reported_size == Some(size) {
@@ -204,7 +211,7 @@ unsafe extern "system" fn window_proc(
         match message {
             WM_IMAGE_LOADED => {
                 let state = &mut *state_ptr;
-                if let Some(receiver) = state.image_receiver.take()
+                if let Some(receiver) = state.image_receiver.as_ref()
                     && let Ok(message) = receiver.try_recv()
                 {
                     match message {
@@ -216,7 +223,9 @@ unsafe extern "system" fn window_proc(
                             }
                         }
                         LoadMessage::InvalidFormat => {
-                            state.record_failure("El formato del archivo no es válido");
+                            if let Err(error) = state.show_invalid_format() {
+                                state.record_failure(error);
+                            }
                         }
                     }
                 }

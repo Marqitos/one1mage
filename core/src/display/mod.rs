@@ -67,6 +67,10 @@ pub struct DisplayHandle {
 }
 
 impl DisplayHandle {
+    pub fn hwnd(&self) -> HWND {
+        self.window.hwnd()
+    }
+
     /// Get the preview dimensions for loading the appropriate image size
     pub fn preview_dimensions(&self) -> (u32, u32) {
         (self.preview_width, self.preview_height)

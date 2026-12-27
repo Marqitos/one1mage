@@ -55,7 +55,13 @@ impl AppRunner for Viewer {
         // Create background image loader
         let background_loader = BackgroundImageLoader::new(&self.config);
         // Load image in background and send to UI thread
-        background_loader.begin_load(&file_info, preview_width, preview_height, image_sender);
+        background_loader.begin_load(
+            &file_info,
+            preview_width,
+            preview_height,
+            handle.hwnd(),
+            image_sender,
+        );
 
         // Run the message loop - UI is responsive immediately!
         handle.run()?;

@@ -2,9 +2,12 @@
 
 use image::RgbaImage;
 use log::{debug, warn};
+use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read};
 use std::sync::{Arc, mpsc};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::app::AppService;
 use crate::app::app_config::AppConfig;
@@ -12,6 +15,7 @@ use crate::files::FileInfo;
 use crate::hash::SHA256;
 use crate::models::image_info::ImageInfo;
 use crate::wic::{decode_full, decode_scaled};
+use crate::window::win32::WM_IMAGE_LOADED;
 
 const PREFIX_LEN: usize = 64 * 1024;
 
@@ -41,8 +45,19 @@ fn read_file_bytes(file_info: &FileInfo) -> io::Result<(Vec<u8>, usize)> {
     Ok((bytes, prefix_len))
 }
 
-fn invalid_format(sender: &mpsc::Sender<LoadMessage>) {
-    let _ = sender.send(LoadMessage::InvalidFormat);
+fn send_message(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, message: LoadMessage) -> bool {
+    if sender.send(message).is_err() {
+        return false;
+    }
+    // SAFETY: The HWND value is a valid window handle for the lifetime of the UI message loop.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_IMAGE_LOADED, WPARAM(0), LPARAM(0));
+    }
+    true
+}
+
+fn invalid_format(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND) {
+    send_message(sender, hwnd, LoadMessage::InvalidFormat);
 }
 
 /// Service for loading images in background thread
@@ -67,17 +82,22 @@ impl BackgroundImageLoader {
         file_info: &FileInfo,
         preview_width: u32,
         preview_height: u32,
+        hwnd: HWND,
         sender: mpsc::Sender<LoadMessage>,
     ) {
         let file_info = file_info.clone();
         let mut service = AppService::new(&self.config);
+        let hwnd_value = hwnd.0 as isize;
 
         std::thread::spawn(move || {
+            // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
+            // posting the load-message notification to the owning UI thread.
+            let hwnd = HWND(hwnd_value as *mut c_void);
             let (bytes, prefix_len) = match read_file_bytes(&file_info) {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     warn!("no se pudo leer '{}': {error}", file_info.path().display());
-                    invalid_format(&sender);
+                    invalid_format(&sender, hwnd);
                     return;
                 }
             };
@@ -103,11 +123,11 @@ impl BackgroundImageLoader {
                         file_info.path().display()
                     );
                     let _ = hash_thread.join();
-                    invalid_format(&sender);
+                    invalid_format(&sender, hwnd);
                     return;
                 }
             };
-            if sender.send(LoadMessage::Scaled(scaled)).is_err() {
+            if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled)) {
                 let _ = hash_thread.join();
                 return;
             }
@@ -120,14 +140,14 @@ impl BackgroundImageLoader {
                         file_info.path().display()
                     );
                     let _ = hash_thread.join();
-                    invalid_format(&sender);
+                    invalid_format(&sender, hwnd);
                     return;
                 }
             };
             let full_hash = match hash_thread.join() {
                 Ok(hash) => hash,
                 Err(_) => {
-                    invalid_format(&sender);
+                    invalid_format(&sender, hwnd);
                     return;
                 }
             };
@@ -148,7 +168,7 @@ impl BackgroundImageLoader {
                 );
             }
 
-            let _ = sender.send(LoadMessage::Complete(complete));
+            send_message(&sender, hwnd, LoadMessage::Complete(complete));
         });
     }
 }
@@ -177,7 +197,7 @@ mod tests {
         let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
 
-        loader.begin_load(&file_info, 200, 200, sender);
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         let scaled = match message {
@@ -216,7 +236,7 @@ mod tests {
         let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
 
-        loader.begin_load(&file_info, 200, 200, sender);
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(message, LoadMessage::InvalidFormat));
