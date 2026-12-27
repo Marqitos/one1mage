@@ -42,6 +42,12 @@
       Hecho cuando: tests/manual: sin argumento y con ruta inexistente
       aparece el msgbox y no se abre el visor; con dos argumentos se usa
       solo el primero.
+- [x] T7b. Origen de lanzamiento: detectar consola vs Explorador por la
+      cadena de procesos padre; desde consola, los errores previos a la
+      ventana van solo por consola y sin msgbox (desconocido → msgbox).
+      (RF-37, RF-10, RF-14, RF-22)
+      Hecho cuando: tests de clasificación de ancestros y de decisión
+      por canal en verde; manual desde PowerShell sin msgbox.
 - [ ] T8. Primer pintado desde caché del candidato: si existe preview
       cacheada del tamaño visible se muestra al instante; si no, la
       miniatura cacheada; si el hash completo no coincide, se sustituye

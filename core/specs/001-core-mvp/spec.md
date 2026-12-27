@@ -50,7 +50,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 ### Errores al abrir (H2)
 
 - RF-10: SI la ruta no existe o no apunta a un archivo, ENTONCES EL SISTEMA
-  mostrará un msgbox indicando el problema y no abrirá la ventana del visor.
+  mostrará un msgbox indicando el problema y no abrirá la ventana del visor
+  (en lanzamiento desde consola, solo mensajes de consola: RF-37).
 - RF-11: SI la extensión del archivo no es soportada, ENTONCES EL SISTEMA
   mostrará en la ventana principal un texto indicando que el formato del
   archivo no es válido.
@@ -64,7 +65,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 
 - RF-14: SI se inicia la aplicación sin argumento de imagen, ENTONCES
   EL SISTEMA mostrará un msgbox de uso correcto y el detalle del uso por
-  consola.
+  consola (en lanzamiento desde consola, solo el detalle por consola:
+  RF-37).
 
 ### Ventana y renderizado (H1)
 
@@ -85,7 +87,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 - RF-21: SI Direct2D no está disponible, ENTONCES EL SISTEMA mostrará la
   imagen mediante un backend GDI.
 - RF-22: SI ningún backend de render está disponible, ENTONCES EL SISTEMA
-  mostrará un msgbox indicando que no se puede mostrar la imagen.
+  mostrará un msgbox indicando que no se puede mostrar la imagen (en
+  lanzamiento desde consola, solo mensajes de consola: RF-37).
 
 ### Resiliencia (H1)
 
@@ -137,6 +140,11 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
   EL SISTEMA conservará la imagen completa a su resolución original,
   disponible para mostrarla al 100 % sin volver a leer ni decodificar
   el archivo.
+- RF-37: EL SISTEMA detectará si fue lanzado desde la consola o desde
+  el Explorador por su cadena de procesos padre; en lanzamiento desde
+  consola comunicará los errores previos a la ventana (RF-10, RF-14,
+  RF-22) solo por consola y sin msgbox, y en cualquier otro caso
+  usará msgbox.
 
 ## Requisitos no funcionales
 
@@ -152,6 +160,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 ## Casos límite
 
 - Sin argumento → RF-13 y RF-14.
+- Lanzamiento desde consola → RF-37 (errores previos solo por consola,
+  sin msgbox).
 - Varios archivos de imagen como argumento → RF-34 (solo el primero).
 - Ruta inexistente o que no apunta a un archivo → RF-10.
 - Nombre de archivo sin carpeta → RF-23.
