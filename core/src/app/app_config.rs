@@ -197,6 +197,22 @@ impl AppConfig {
         &self.log_level
     }
 
+    /// Get the resolved storage directory path, if any
+    pub fn storage_dir(&self) -> Option<PathBuf> {
+        self.storage_path
+            .custom()
+            .map(|p| p.to_path_buf())
+            .or_else(|| {
+                if self.storage_path.local_user() {
+                    std::env::var_os("LOCALAPPDATA")
+                        .map(PathBuf::from)
+                        .map(|p| p.join("One1mage"))
+                } else {
+                    None
+                }
+            })
+    }
+
     /// Check if storage creation is enabled
     pub fn should_create_storage(&self) -> bool {
         self.create_storage
@@ -404,6 +420,27 @@ mod tests {
         assert_eq!(config.backend(), Backend::D2d);
         assert!(!config.force_software());
         assert_eq!(config.background(), Background::Black);
+    }
+
+    #[test]
+    fn storage_dir_returns_custom_path_when_set() {
+        let config = AppConfig::with_custom_storage(
+            true,
+            "es".to_string(),
+            LevelFilter::Debug,
+            PathBuf::from(r"C:\One1mageData"),
+        );
+        assert_eq!(
+            config.storage_dir(),
+            Some(PathBuf::from(r"C:\One1mageData"))
+        );
+    }
+
+    #[test]
+    fn storage_dir_returns_local_app_data_when_default() {
+        let config = AppConfig::default();
+        let expected = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("One1mage"));
+        assert_eq!(config.storage_dir(), expected);
     }
 
     #[test]

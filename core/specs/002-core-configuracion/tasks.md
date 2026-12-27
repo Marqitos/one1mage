@@ -25,18 +25,26 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 2: Mensajes y registro
 
-- [ ] T3. ResourceManager con mensajes por clave en español e inglés en
+- [x] T3. ResourceManager con mensajes por clave en español e inglés en
   `src/app/resource_manager.rs`: fallback a inglés y a la propia clave.
   (RF-15 a RF-18)
   Hecho cuando: tests de obtención de mensaje por clave en es/en, clave
   ausente (fallback inglés), y clave inexistente (devuelve la clave) en verde.
 
-- [ ] T4. Registro: consola y log diario `AAAAMMDD.log` en la ruta de
-  almacenamiento en `src/storage/file_system.rs`; nivel `warn` por defecto;
-  registro de configuración aplicada, backend, fases de carga y errores.
+- [x] T4. Registro: consola y log diario `AAAAMMDD.log` en la ruta de
+  almacenamiento en `src/main.rs`; nivel `warn` por defecto.
   (RF-19 a RF-22)
-  Hecho cuando: tests de escritura de log diario, nivel de registro, y
-  registro de fases con duración en verde.
+  Hecho cuando: tests de escritura de log diario en verde.
+
+- [ ] T4-b. Log más exhaustivo de lo que va haciendo la aplicación:
+  - Registro de configuración aplicada (idioma, backend, log_level, storage_path)
+  - Registro de backend seleccionado y sus fallbacks
+  - Registro de fases de carga de imagen con duración (lectura, hash64K, hash completo, decodificación escalada/completa, preview, miniatura)
+  - Registro de errores y avisos con su causa
+  - Registro de navegación entre imágenes (siguiente/anterior)
+  - Registro de lectura de metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
+  (RF-21)
+  Hecho cuando: tests de cada tipo de log en verde.
 
 ## Fase 3: Caché
 
