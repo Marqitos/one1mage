@@ -1,11 +1,14 @@
 use crate::app::AppRunner;
-use crate::app::app_config::AppConfig;
+use crate::app::app_config::{
+    AppConfig, Backend, Background, CliConfigValues, ConfigFile, LogLevel, apply_precedence,
+    find_config_file,
+};
 use crate::app::viewer::Viewer;
 use crate::launch_origin::{LaunchOrigin, detect};
 use lexopt::prelude::*;
 use std::error::Error;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 enum CliOutcome {
     Viewer(PathBuf),
@@ -208,7 +211,43 @@ where
     result
 }
 
-fn parse_outcome<I>(args: &mut I, origin: LaunchOrigin) -> (OsString, CliOutcome)
+/// Convierte `CliArgs` (valores crudos de línea de comandos) a
+/// `CliConfigValues` (tipados con enums), aplicando la normalización de
+/// `--verbose` y las palabras clave de `--config`.
+fn cli_args_to_config_values(cli: &CliArgs) -> CliConfigValues {
+    let log = cli.log.as_deref().and_then(|s| s.parse::<LogLevel>().ok());
+    let backend = cli
+        .backend
+        .as_deref()
+        .and_then(|s| s.parse::<Backend>().ok());
+    let background = cli
+        .background
+        .as_deref()
+        .and_then(|s| s.parse::<Background>().ok());
+
+    CliConfigValues {
+        lang: cli.lang.clone(),
+        log,
+        storage: cli.storage.clone(),
+        backend,
+        force_software: Some(cli.force_software),
+        background,
+    }
+}
+
+/// Resuelve la ruta del archivo `config.json` según RF-1:
+/// %LOCALAPPDATA%\One1mage\, %APPDATA%\One1mage\, %PROGRAMDATA%\One1mage\,
+/// y la carpeta del ejecutable.
+fn resolve_config_file(cli: &CliArgs, program_dir: &Path) -> Option<ConfigFile> {
+    let config_path = cli
+        .config
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| find_config_file(program_dir));
+    config_path.and_then(|p| ConfigFile::load(&p))
+}
+
+fn parse_outcome<I>(args: &mut I, origin: LaunchOrigin) -> (OsString, CliArgs, CliOutcome)
 where
     I: Iterator<Item = OsString>,
 {
@@ -234,11 +273,12 @@ where
              --help              mostrar esta ayuda y terminar\n\n\
              El primer argumento posicional es la ruta de la imagen a abrir."
         );
-        return (program, CliOutcome::Help { text });
+        return (program, cli_args, CliOutcome::Help { text });
     }
 
-    let outcome = decide(&program, cli_args.image, origin);
-    (program, outcome)
+    let image = cli_args.image.clone();
+    let outcome = decide(&program, image, origin);
+    (program, cli_args, outcome)
 }
 
 // parse_args salta el primer argumento (nombre del programa). Los tests
@@ -250,8 +290,21 @@ pub fn parse<I>(args: &mut I) -> Box<dyn AppRunner>
 where
     I: Iterator<Item = OsString>,
 {
-    let (program, outcome) = parse_outcome(args, detect());
-    let config = AppConfig::default();
+    let (program, cli_args, outcome) = parse_outcome(args, detect());
+
+    // Resolver config.json (RF-1) y aplicar precedencia CLI > archivo > defecto (RF-3)
+    let program_dir = PathBuf::from(&program)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_default()
+        });
+    let config_file = resolve_config_file(&cli_args, &program_dir);
+    let cli_values = cli_args_to_config_values(&cli_args);
+    let config = apply_precedence(&cli_values, config_file.as_ref(), None);
 
     match outcome {
         CliOutcome::Viewer(path) => Box::new(Viewer::new(program, config, path)),
@@ -476,14 +529,14 @@ mod tests {
 
     // --- Tests de parse_outcome (mantener compatibilidad con spec 001) ---
 
-    fn outcome_for(values: &[&str], origin: LaunchOrigin) -> (OsString, CliOutcome) {
+    fn outcome_for(values: &[&str], origin: LaunchOrigin) -> (OsString, CliArgs, CliOutcome) {
         let mut iter = values.iter().map(OsString::from);
         parse_outcome(&mut iter, origin)
     }
 
     #[test]
     fn no_image_argument_shows_usage_message() {
-        let (_program, outcome) = outcome_for(&["1mageViewer"], LaunchOrigin::Explorer);
+        let (_program, _cli_args, outcome) = outcome_for(&["1mageViewer"], LaunchOrigin::Explorer);
         match outcome {
             CliOutcome::Message {
                 text,
@@ -507,7 +560,7 @@ mod tests {
         let missing = std::path::Path::new("C:\\definitely-missing-one1mage.jpg");
         let missing_os = missing.as_os_str().to_os_string();
         let mut iter = [OsString::from("1mageViewer"), missing_os].into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
 
         match outcome {
             CliOutcome::Message { text, .. } => {
@@ -527,7 +580,7 @@ mod tests {
             temp_dir.path().as_os_str().to_os_string(),
         ]
         .into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
 
         match outcome {
             CliOutcome::Message { text, .. } => {
@@ -549,7 +602,7 @@ mod tests {
             image.as_os_str().to_os_string(),
         ]
         .into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
 
         assert!(matches!(outcome, CliOutcome::Viewer(path) if path == image));
     }
@@ -568,7 +621,7 @@ mod tests {
             second.as_os_str().to_os_string(),
         ]
         .into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Explorer);
 
         assert!(matches!(outcome, CliOutcome::Viewer(path) if path == first));
     }
@@ -576,7 +629,7 @@ mod tests {
     #[test]
     fn console_launch_reports_usage_only_on_console() {
         let mut iter = [OsString::from("1mageViewer")].into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
 
         match outcome {
             CliOutcome::Message {
@@ -602,7 +655,7 @@ mod tests {
             OsString::from(r"C:\definitely-missing-one1mage.jpg"),
         ]
         .into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
 
         match outcome {
             CliOutcome::Message {
@@ -622,7 +675,7 @@ mod tests {
     #[test]
     fn help_from_console_does_not_show_msgbox() {
         let mut iter = [OsString::from("1mageViewer"), OsString::from("--help")].into_iter();
-        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
+        let (_program, _cli_args, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
 
         match outcome {
             CliOutcome::Help { text } => {

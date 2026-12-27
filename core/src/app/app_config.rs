@@ -1,7 +1,133 @@
 //! Application configuration
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+/// Backend de renderizado preferido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Backend {
+    Gdi,
+    D2d,
+    Composition,
+}
+
+impl fmt::Display for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Backend::Gdi => write!(f, "gdi"),
+            Backend::D2d => write!(f, "d2d"),
+            Backend::Composition => write!(f, "composition"),
+        }
+    }
+}
+
+impl FromStr for Backend {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "gdi" => Ok(Backend::Gdi),
+            "d2d" => Ok(Backend::D2d),
+            "composition" => Ok(Backend::Composition),
+            _ => Err(format!("backend desconocido: {s}")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Backend {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        s.parse::<Backend>().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Estilo de fondo de la ventana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Background {
+    Black,
+    Checkered,
+}
+
+impl fmt::Display for Background {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Background::Black => write!(f, "black"),
+            Background::Checkered => write!(f, "checkered"),
+        }
+    }
+}
+
+impl FromStr for Background {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "black" => Ok(Background::Black),
+            "checkered" => Ok(Background::Checkered),
+            _ => Err(format!("fondo desconocido: {s}")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Background {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        s.parse::<Background>().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Nivel de registro, serializable desde string (ej. "debug", "info").
+/// `log::LevelFilter` no implementa `Deserialize`, por lo que usamos este
+/// wrapper en `ConfigFile` y `CliConfigValues`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogLevel(pub log::LevelFilter);
+
+impl fmt::Display for LogLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            log::LevelFilter::Off => write!(f, "off"),
+            log::LevelFilter::Error => write!(f, "error"),
+            log::LevelFilter::Warn => write!(f, "warn"),
+            log::LevelFilter::Info => write!(f, "info"),
+            log::LevelFilter::Debug => write!(f, "debug"),
+            log::LevelFilter::Trace => write!(f, "trace"),
+        }
+    }
+}
+
+impl FromStr for LogLevel {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "off" => Ok(LogLevel(log::LevelFilter::Off)),
+            "error" => Ok(LogLevel(log::LevelFilter::Error)),
+            "warn" => Ok(LogLevel(log::LevelFilter::Warn)),
+            "info" => Ok(LogLevel(log::LevelFilter::Info)),
+            "debug" => Ok(LogLevel(log::LevelFilter::Debug)),
+            "trace" => Ok(LogLevel(log::LevelFilter::Trace)),
+            _ => Err(format!("nivel de registro desconocido: {s}")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LogLevel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        s.parse::<LogLevel>().map_err(serde::de::Error::custom)
+    }
+}
 
 /// Application configuration
 #[derive(Debug, Clone)]
@@ -14,12 +140,12 @@ pub struct AppConfig {
     log_level: log::LevelFilter,
     /// Storage path
     storage_path: ConfigPath,
-    /// Preferred rendering backend: "gdi", "d2d" or "composition"
-    backend: String,
+    /// Preferred rendering backend
+    backend: Backend,
     /// Force software rendering (GDI) even if another backend is preferred
     force_software: bool,
-    /// Window background: "black" or "checkered"
-    background: String,
+    /// Window background style
+    background: Background,
 }
 
 #[derive(Debug, Clone)]
@@ -37,9 +163,9 @@ impl AppConfig {
             lang,
             log_level,
             storage_path: ConfigPath::default(),
-            backend: "d2d".to_string(),
+            backend: Backend::D2d,
             force_software: false,
-            background: "black".to_string(),
+            background: Background::Black,
         }
     }
 
@@ -55,9 +181,9 @@ impl AppConfig {
             lang,
             log_level,
             storage_path: ConfigPath::new(custom_path),
-            backend: "d2d".to_string(),
+            backend: Backend::D2d,
             force_software: false,
-            background: "black".to_string(),
+            background: Background::Black,
         }
     }
 
@@ -82,8 +208,8 @@ impl AppConfig {
     }
 
     /// Get the preferred rendering backend
-    pub fn backend(&self) -> &str {
-        &self.backend
+    pub fn backend(&self) -> Backend {
+        self.backend
     }
 
     /// Check if software rendering is forced
@@ -92,8 +218,8 @@ impl AppConfig {
     }
 
     /// Get the window background style
-    pub fn background(&self) -> &str {
-        &self.background
+    pub fn background(&self) -> Background {
+        self.background
     }
 }
 
@@ -137,11 +263,11 @@ impl Default for ConfigPath {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConfigFile {
     pub lang: Option<String>,
-    pub log_level: Option<String>,
+    pub log_level: Option<LogLevel>,
     pub storage_path: Option<PathBuf>,
-    pub backend: Option<String>,
+    pub backend: Option<Backend>,
     pub force_software: Option<bool>,
-    pub background: Option<String>,
+    pub background: Option<Background>,
 }
 
 impl ConfigFile {
@@ -176,11 +302,11 @@ pub fn find_config_file(program_dir: &Path) -> Option<PathBuf> {
 #[derive(Debug, Clone, Default)]
 pub struct CliConfigValues {
     pub lang: Option<String>,
-    pub log: Option<String>,
+    pub log: Option<LogLevel>,
     pub storage: Option<PathBuf>,
-    pub backend: Option<String>,
+    pub backend: Option<Backend>,
     pub force_software: Option<bool>,
-    pub background: Option<String>,
+    pub background: Option<Background>,
 }
 
 /// Aplica la precedencia de configuración (RF-3):
@@ -205,67 +331,32 @@ pub fn apply_precedence(
             .as_deref()
             .or_else(|| config_file.and_then(|f| f.lang.as_deref()))
             .or(system_lang)
-            .unwrap_or("en")
+            .unwrap_or("es")
             .to_string(),
         log_level: cli
             .log
-            .as_deref()
-            .or_else(|| config_file.and_then(|f| f.log_level.as_deref()))
-            .unwrap_or("warn")
-            .parse::<log::LevelFilter>()
-            .unwrap_or_else(|_| {
-                log::warn!(
-                    "Nivel de registro inválido '{}', se usa 'warn'",
-                    cli.log
-                        .as_deref()
-                        .or_else(|| config_file.and_then(|f| f.log_level.as_deref()))
-                        .unwrap_or("warn")
-                );
-                log::LevelFilter::Warn
-            }),
+            .or(config_file.and_then(|f| f.log_level))
+            .map(|ll| ll.0)
+            .unwrap_or(log::LevelFilter::Warn),
         storage_path: cli
             .storage
             .as_deref()
             .or_else(|| config_file.and_then(|f| f.storage_path.as_deref()))
             .map(|p| ConfigPath::new(p.to_path_buf()))
             .unwrap_or_default(),
-        backend: validate_backend(
-            cli.backend
-                .as_deref()
-                .or_else(|| config_file.and_then(|f| f.backend.as_deref()))
-                .unwrap_or("d2d"),
-        ),
+        backend: cli
+            .backend
+            .or(config_file.and_then(|f| f.backend))
+            .unwrap_or(Backend::D2d),
         force_software: cli
             .force_software
             .or(config_file.and_then(|f| f.force_software))
             .unwrap_or(false),
-        background: validate_background(
-            cli.background
-                .as_deref()
-                .or_else(|| config_file.and_then(|f| f.background.as_deref()))
-                .unwrap_or("black"),
-        ),
+        background: cli
+            .background
+            .or(config_file.and_then(|f| f.background))
+            .unwrap_or(Background::Black),
         ..Default::default()
-    }
-}
-
-fn validate_backend(value: &str) -> String {
-    match value {
-        "gdi" | "d2d" | "composition" => value.to_string(),
-        _ => {
-            log::warn!("Backend de renderizado inválido '{value}', se usa 'd2d'");
-            "d2d".to_string()
-        }
-    }
-}
-
-fn validate_background(value: &str) -> String {
-    match value {
-        "black" | "checkered" => value.to_string(),
-        _ => {
-            log::warn!("Fondo de ventana inválido '{value}', se usa 'black'");
-            "black".to_string()
-        }
     }
 }
 
@@ -310,9 +401,9 @@ mod tests {
         let config = AppConfig::default();
         assert_eq!(config.lang(), "es");
         assert_eq!(config.log_level(), &LevelFilter::Debug);
-        assert_eq!(config.backend(), "d2d");
+        assert_eq!(config.backend(), Backend::D2d);
         assert!(!config.force_software());
-        assert_eq!(config.background(), "black");
+        assert_eq!(config.background(), Background::Black);
     }
 
     #[test]
@@ -325,9 +416,9 @@ mod tests {
         );
         assert_eq!(config.lang(), "en");
         assert_eq!(config.log_level(), &LevelFilter::Info);
-        assert_eq!(config.backend(), "d2d");
+        assert_eq!(config.backend(), Backend::D2d);
         assert!(!config.force_software());
-        assert_eq!(config.background(), "black");
+        assert_eq!(config.background(), Background::Black);
     }
 
     // --- Tests de T2: carga de config.json y precedencia (RF-1 a RF-4, RF-11 a RF-13) ---
@@ -351,14 +442,14 @@ mod tests {
 
         let file = ConfigFile::load(&config_path).unwrap();
         assert_eq!(file.lang.as_deref(), Some("en"));
-        assert_eq!(file.log_level.as_deref(), Some("trace"));
+        assert_eq!(file.log_level, Some(LogLevel(LevelFilter::Trace)));
         assert_eq!(
             file.storage_path.as_deref(),
             Some(Path::new(r"C:\CustomStorage"))
         );
-        assert_eq!(file.backend.as_deref(), Some("gdi"));
+        assert_eq!(file.backend, Some(Backend::Gdi));
         assert_eq!(file.force_software, Some(true));
-        assert_eq!(file.background.as_deref(), Some("checkered"));
+        assert_eq!(file.background, Some(Background::Checkered));
     }
 
     #[test]
@@ -406,13 +497,10 @@ mod tests {
         )
         .unwrap();
 
-        let file = ConfigFile::load(&config_path).unwrap();
-        // Los valores se capturan tal cual; la validación ocurre al aplicar
-        assert_eq!(file.lang.as_deref(), Some("fr"));
-        assert_eq!(file.log_level.as_deref(), Some("nivel-invalido"));
-        assert_eq!(file.backend.as_deref(), Some("invalido"));
-        assert_eq!(file.background.as_deref(), Some("sepia"));
-        assert_eq!(file.force_software, Some(true));
+        // Los valores inválidos en JSON no se deserializan: ConfigFile::load
+        // devuelve None porque serde no puede convertir "nivel-invalido" a
+        // LevelFilter ni "invalido" a Backend.
+        assert!(ConfigFile::load(&config_path).is_none());
     }
 
     // --- Tests de apply_precedence (RF-3) ---
@@ -430,24 +518,24 @@ mod tests {
 
         let cli = CliConfigValues {
             lang: Some("en".to_string()),
-            log: Some("debug".to_string()),
+            log: Some(LogLevel(LevelFilter::Debug)),
             storage: Some(PathBuf::from(r"C:\CLIStorage")),
-            backend: Some("composition".to_string()),
+            backend: Some(Backend::Composition),
             force_software: Some(true),
-            background: Some("checkered".to_string()),
+            background: Some(Background::Checkered),
         };
 
         let config = apply_precedence(&cli, Some(&file), Some("es"));
 
         assert_eq!(config.lang(), "en"); // CLI gana
-        assert_eq!(config.log_level(), &log::LevelFilter::Debug); // CLI gana
+        assert_eq!(config.log_level(), &LevelFilter::Debug); // CLI gana
         assert_eq!(
             config.storage_path().custom(),
             Some(Path::new(r"C:\CLIStorage"))
         );
-        assert_eq!(config.backend(), "composition"); // CLI gana
+        assert_eq!(config.backend(), Backend::Composition); // CLI gana
         assert!(config.force_software()); // CLI gana
-        assert_eq!(config.background(), "checkered"); // CLI gana
+        assert_eq!(config.background(), Background::Checkered); // CLI gana
     }
 
     #[test]
@@ -465,22 +553,22 @@ mod tests {
         let config = apply_precedence(&cli, Some(&file), Some("es"));
 
         assert_eq!(config.lang(), "en"); // archivo
-        assert_eq!(config.log_level(), &log::LevelFilter::Trace); // archivo
-        assert_eq!(config.backend(), "gdi"); // archivo
+        assert_eq!(config.log_level(), &LevelFilter::Trace); // archivo
+        assert_eq!(config.backend(), Backend::Gdi); // archivo
         assert!(config.force_software()); // archivo
-        assert_eq!(config.background(), "checkered"); // archivo
+        assert_eq!(config.background(), Background::Checkered); // archivo
     }
 
     #[test]
-    fn apply_precedence_lang_falls_back_to_system_then_english() {
+    fn apply_precedence_lang_falls_back_to_system_then_spanish() {
         // Sin CLI ni archivo, usa idioma del sistema
         let cli = CliConfigValues::default();
         let config = apply_precedence(&cli, None, Some("es"));
         assert_eq!(config.lang(), "es");
 
-        // Sin CLI, archivo ni sistema, usa inglés
+        // Sin CLI, archivo ni sistema, usa español (constitución)
         let config = apply_precedence(&cli, None, None);
-        assert_eq!(config.lang(), "en");
+        assert_eq!(config.lang(), "es");
 
         // CLI gana sobre sistema
         let cli = CliConfigValues {
@@ -492,7 +580,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_precedence_invalid_values_use_defaults() {
+    fn apply_precedence_invalid_json_uses_defaults() {
+        // Los valores inválidos en JSON hacen que ConfigFile::load devuelva None,
+        // por lo que se usan los valores por defecto.
         let temp_dir = tempfile::tempdir().unwrap();
         let config_path = temp_dir.path().join("config.json");
         std::fs::write(
@@ -500,14 +590,14 @@ mod tests {
             r#"{"log_level": "invalido", "backend": "invalido", "background": "sepia"}"#,
         )
         .unwrap();
-        let file = ConfigFile::load(&config_path).unwrap();
+        assert!(ConfigFile::load(&config_path).is_none());
 
         let cli = CliConfigValues::default();
-        let config = apply_precedence(&cli, Some(&file), None);
+        let config = apply_precedence(&cli, None, None);
 
-        assert_eq!(config.log_level(), &log::LevelFilter::Warn); // defecto
-        assert_eq!(config.backend(), "d2d"); // defecto
-        assert_eq!(config.background(), "black"); // defecto
+        assert_eq!(config.log_level(), &LevelFilter::Warn); // defecto
+        assert_eq!(config.backend(), Backend::D2d); // defecto
+        assert_eq!(config.background(), Background::Black); // defecto
     }
 
     // --- Tests de find_config_file (RF-1) ---
