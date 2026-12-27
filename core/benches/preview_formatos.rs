@@ -20,7 +20,10 @@ fn bench<F: FnMut()>(label: &str, iters: usize, mut f: F) {
         f();
         samples.push(start.elapsed());
     }
-    println!("  {label:<34} {:>9.3} ms", median(samples).as_secs_f64() * 1e3);
+    println!(
+        "  {label:<34} {:>9.3} ms",
+        median(samples).as_secs_f64() * 1e3
+    );
 }
 
 fn main() {
@@ -82,9 +85,7 @@ fn main() {
         let raw: Vec<u8> = rgba8.as_raw().clone();
         println!("    RGBA8 bytes: {}", raw.len());
         bench("RGBA8 raw wrap", 15, || {
-            std::hint::black_box(
-                image::RgbaImage::from_raw(w, h, raw.clone()).expect("raw"),
-            );
+            std::hint::black_box(image::RgbaImage::from_raw(w, h, raw.clone()).expect("raw"));
         });
 
         // RGBA16F crudo (u16 por canal, LE)
@@ -100,9 +101,8 @@ fn main() {
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            let img =
-                image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(w, h, u16s)
-                    .expect("raw16");
+            let img = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(w, h, u16s)
+                .expect("raw16");
             std::hint::black_box(image::DynamicImage::ImageRgba16(img).to_rgba8());
         });
         println!();

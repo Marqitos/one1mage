@@ -53,11 +53,24 @@ pub fn set_cursor_for_hit_test(hit_test: u32, cursors: &StandardCursors) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::HTCLIENT;
 
     #[test]
     fn standard_cursors_can_be_loaded() {
         // This test just verifies the API compiles
         // Actual cursor loading requires a Windows environment
         let _ = StandardCursors::load();
+    }
+
+    #[test]
+    fn standard_cursors_can_be_selected() {
+        let Ok(cursors) = StandardCursors::load() else {
+            return;
+        };
+
+        cursors.set_arrow();
+        cursors.set_hand();
+        set_cursor_for_hit_test(HTCLIENT, &cursors);
+        set_cursor_for_hit_test(0, &cursors);
     }
 }

@@ -7,15 +7,17 @@
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapFrameDecode,
-    IWICBitmapSource, IWICBitmapSourceTransform, IWICImagingFactory, IWICPalette,
-    WICBitmapDitherTypeNone, WICBitmapInterpolationModeHighQualityCubic,
-    WICBitmapPaletteTypeCustom, WICBitmapTransformRotate0, WICDecodeMetadataCacheOnLoad, WICRect,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapFrameDecode, IWICBitmapSource,
+    IWICBitmapSourceTransform, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
+    WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeCustom,
+    WICBitmapTransformRotate0, WICDecodeMetadataCacheOnLoad, WICRect,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::core::{Interface, PCWSTR};
 
 fn median(mut values: Vec<Duration>) -> Duration {
     values.sort();
@@ -42,7 +44,10 @@ fn wide(path: &std::path::Path) -> Vec<u16> {
     v
 }
 
-fn frame(factory: &IWICImagingFactory, path: &std::path::Path) -> (IWICBitmapFrameDecode, u32, u32) {
+fn frame(
+    factory: &IWICImagingFactory,
+    path: &std::path::Path,
+) -> (IWICBitmapFrameDecode, u32, u32) {
     let w = wide(path);
     let decoder = unsafe {
         factory.CreateDecoderFromFilename(
@@ -102,7 +107,9 @@ fn decode_rgba(factory: &IWICImagingFactory, path: &std::path::Path) -> (u32, u3
 }
 
 fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
+    let scale = (max_w as f64 / w as f64)
+        .min(max_h as f64 / h as f64)
+        .min(1.0);
     (
         ((w as f64 * scale).round() as u32).max(1),
         ((h as f64 * scale).round() as u32).max(1),
@@ -119,10 +126,8 @@ fn decode_scaled(
     let (tw, th) = fit(w, h, max_w, max_h);
     let source: IWICBitmapSource = frame.cast().expect("source");
     let scaler = unsafe { factory.CreateBitmapScaler() }.expect("scaler");
-    unsafe {
-        scaler.Initialize(&source, tw, th, WICBitmapInterpolationModeHighQualityCubic)
-    }
-    .expect("scaler init");
+    unsafe { scaler.Initialize(&source, tw, th, WICBitmapInterpolationModeHighQualityCubic) }
+        .expect("scaler init");
     let scaled: IWICBitmapSource = scaler.cast().expect("scaled source");
     let buf = copy_rgba(factory, &scaled, tw, th);
     (tw, th, buf)
@@ -140,8 +145,7 @@ fn decode_transform_scaled(
     unsafe { transform.GetClosestSize(&mut tw, &mut th) }.expect("closest size");
     // El transform solo acepta el formato nativo del decoder (JPEG: 24bpp BGR).
     let native = unsafe { frame.GetPixelFormat() }.expect("pixel format");
-    let bpp: usize = if native
-        == windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppRGBA
+    let bpp: usize = if native == windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppRGBA
         || native == windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppBGRA
     {
         4

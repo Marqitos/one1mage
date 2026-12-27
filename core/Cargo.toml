@@ -12,11 +12,13 @@ windows = { version = "0.58", features = [
     "Foundation_Numerics",
     "Win32_Globalization",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_SystemServices",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_DirectComposition",
@@ -52,6 +54,10 @@ harness = false
 
 [[bench]]
 name = "preview_formatos"
+harness = false
+
+[[bench]]
+name = "preview_cache"
 harness = false
 
 [dev-dependencies]

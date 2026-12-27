@@ -27,6 +27,11 @@ pub trait ImageDatabase: Send + Sync + Debug + Any {
     /// Get image by hash and file size, or None
     fn get_by_hash(&self, file: &FileInfo, hash: &SHA256) -> Option<ImageInfo>;
 
+    /// Get a probable candidate by file size, SHA-256 of the first
+    /// 64 KiB, and expected MIME type, or None. A match is never proof
+    /// of identity: verify with the full hash before reusing it.
+    fn get_by_partial(&self, file: &FileInfo, hash64k: &SHA256) -> Option<ImageInfo>;
+
     /// Add a new file location for an existing image (by hash)
     fn add_file_location(
         &mut self,
@@ -83,7 +88,7 @@ mod tests {
         fn new() -> Self {
             static NEXT_ID: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "one1mage-database-test-{}-{}.sqlite",
+                "one1mage-database-mod-test-{}-{}.sqlite",
                 std::process::id(),
                 NEXT_ID.fetch_add(1, Ordering::Relaxed)
             ));

@@ -15,7 +15,7 @@ use windows::{
                 },
                 D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE,
                 D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
-                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1CreateDevice, ID2D1Bitmap1,
                 ID2D1Device, ID2D1DeviceContext, ID2D1Image, ID2D1SolidColorBrush,
             },
@@ -31,10 +31,17 @@ use windows::{
                 DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
                 IDCompositionVisual,
             },
+            DirectWrite::{
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFontCollection,
+                IDWriteTextFormat,
+            },
             Dxgi::{
                 Common::{
-                    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
-                    DXGI_SAMPLE_DESC,
+                    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_ALPHA_MODE_UNSPECIFIED,
+                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
                 },
                 CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -43,7 +50,7 @@ use windows::{
             },
         },
     },
-    core::Interface,
+    core::{Interface, w},
 };
 
 use super::{CLOSE_BUTTON_RADIUS_DIP, IMAGE_MARGIN_DIP};
@@ -55,9 +62,10 @@ pub struct Direct2DRenderer {
     _d2d_device: ID2D1Device,
     context: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
-    _composition_device: IDCompositionDevice,
-    _composition_target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    use_composition: bool,
+    _composition_device: Option<IDCompositionDevice>,
+    _composition_target: Option<IDCompositionTarget>,
+    _visual: Option<IDCompositionVisual>,
     _target_bitmap: Option<ID2D1Bitmap1>,
     image_bitmap: ID2D1Bitmap1,
     image_width: u32,
@@ -68,6 +76,25 @@ pub struct Direct2DRenderer {
     height: u32,
     dpi: u32,
     close_button_hovered: bool,
+    status: WindowStatus,
+    text_format: IDWriteTextFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowStatus {
+    Loading,
+    Image,
+    InvalidFormat,
+}
+
+impl WindowStatus {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Loading => "Cargando...",
+            Self::Image => "",
+            Self::InvalidFormat => "El formato del archivo no es válido",
+        }
+    }
 }
 
 impl Direct2DRenderer {
@@ -78,6 +105,19 @@ impl Direct2DRenderer {
         height: u32,
         dpi: u32,
         image: image::RgbaImage,
+    ) -> windows::core::Result<Self> {
+        Self::new_with_composition(hwnd, width, height, dpi, image, true)
+    }
+
+    /// Create a Direct2D renderer, presenting through DirectComposition
+    /// (`use_composition = true`) or directly on the HWND swap chain.
+    pub fn new_with_composition(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        image: image::RgbaImage,
+        use_composition: bool,
     ) -> windows::core::Result<Self> {
         let image_width = image.width();
         let image_height = image.height();
@@ -130,22 +170,46 @@ impl Direct2DRenderer {
             AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
             Flags: 0,
         };
-        let swap_chain = unsafe {
-            factory.CreateSwapChainForComposition(
-                &d3d_device,
-                &swap_chain_desc,
-                None::<&IDXGIOutput>,
+        let (swap_chain, composition_device, composition_target, visual) = if use_composition {
+            let swap_chain = unsafe {
+                factory.CreateSwapChainForComposition(
+                    &d3d_device,
+                    &swap_chain_desc,
+                    None::<&IDXGIOutput>,
+                )
+            }?;
+            let composition_device: IDCompositionDevice =
+                unsafe { DCompositionCreateDevice(&dxgi_device) }?;
+            let composition_target =
+                unsafe { composition_device.CreateTargetForHwnd(hwnd, BOOL(1)) }?;
+            let visual = unsafe { composition_device.CreateVisual() }?;
+            unsafe {
+                visual.SetContent(&swap_chain)?;
+                composition_target.SetRoot(&visual)?;
+                composition_device.Commit()?;
+            }
+            (
+                swap_chain,
+                Some(composition_device),
+                Some(composition_target),
+                Some(visual),
             )
-        }?;
-        let composition_device: IDCompositionDevice =
-            unsafe { DCompositionCreateDevice(&dxgi_device) }?;
-        let composition_target = unsafe { composition_device.CreateTargetForHwnd(hwnd, BOOL(1)) }?;
-        let visual = unsafe { composition_device.CreateVisual() }?;
-        unsafe {
-            visual.SetContent(&swap_chain)?;
-            composition_target.SetRoot(&visual)?;
-            composition_device.Commit()?;
-        }
+        } else {
+            // Presentation directly on the HWND: no DirectComposition
+            // device, target or visual tree is involved at all.
+            let mut hwnd_swap_chain_desc = swap_chain_desc;
+            hwnd_swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+            let swap_chain = unsafe {
+                factory.CreateSwapChainForHwnd(
+                    &d3d_device,
+                    hwnd,
+                    &hwnd_swap_chain_desc,
+                    None,
+                    None::<&IDXGIOutput>,
+                )
+            }?;
+            (swap_chain, None, None, None)
+        };
 
         let target_bitmap = create_target_bitmap(&context, &swap_chain, dpi)?;
         unsafe {
@@ -195,6 +259,7 @@ impl Direct2DRenderer {
                 None,
             )
         }?;
+        let text_format = Self::create_text_format()?;
 
         Ok(Self {
             _d3d_device: d3d_device,
@@ -202,6 +267,7 @@ impl Direct2DRenderer {
             _d2d_device: d2d_device,
             context,
             swap_chain,
+            use_composition,
             _composition_device: composition_device,
             _composition_target: composition_target,
             _visual: visual,
@@ -215,6 +281,8 @@ impl Direct2DRenderer {
             height,
             dpi,
             close_button_hovered: false,
+            status: WindowStatus::Loading,
+            text_format,
         })
     }
 
@@ -255,6 +323,7 @@ impl Direct2DRenderer {
         self.image_bitmap = image_bitmap;
         self.image_width = image_width;
         self.image_height = image_height;
+        self.status = WindowStatus::Image;
 
         // Re-render with the new image
         self.render(self.close_button_hovered)
@@ -331,20 +400,34 @@ impl Direct2DRenderer {
                 b: 0.0,
                 a: 0.5,
             }));
-            if let Some(destination) = image_destination_rect(
-                width_dip,
-                self.height as f32 * scale,
-                self.image_width,
-                self.image_height,
-            ) {
-                self.context.DrawBitmap(
-                    &self.image_bitmap,
-                    Some(&destination),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                    None,
-                    None,
-                );
+            match self.status {
+                WindowStatus::Loading | WindowStatus::InvalidFormat => {
+                    Self::draw_status_text(
+                        &self.context,
+                        &self.text_format,
+                        &self.foreground_brush,
+                        width_dip,
+                        self.height as f32 * scale,
+                        self.status.text(),
+                    );
+                }
+                WindowStatus::Image => {
+                    if let Some(destination) = image_destination_rect(
+                        width_dip,
+                        self.height as f32 * scale,
+                        self.image_width,
+                        self.image_height,
+                    ) {
+                        self.context.DrawBitmap(
+                            &self.image_bitmap,
+                            Some(&destination),
+                            1.0,
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                            None,
+                            None,
+                        );
+                    }
+                }
             }
             draw_close_button(
                 &self.context,
@@ -359,9 +442,73 @@ impl Direct2DRenderer {
         Ok(())
     }
 
+    pub fn set_invalid_format(&mut self) -> windows::core::Result<()> {
+        self.status = WindowStatus::InvalidFormat;
+        self.render(self.close_button_hovered)
+    }
+
     /// Get current size in pixels
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    fn create_text_format() -> windows::core::Result<IDWriteTextFormat> {
+        let factory: windows::Win32::Graphics::DirectWrite::IDWriteFactory =
+            // SAFETY: DWriteCreateFactory returns a new shared factory owned here.
+            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }?;
+        let text_format = unsafe {
+            // SAFETY: The factory is valid and the font name and locale are static UTF-16 strings.
+            factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None::<&IDWriteFontCollection>,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                24.0,
+                w!("es-ES"),
+            )
+        }?;
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        }
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        unsafe {
+            // SAFETY: The text format is valid and owned by this renderer.
+            text_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        }
+        Ok(text_format)
+    }
+
+    fn draw_status_text(
+        context: &ID2D1DeviceContext,
+        text_format: &IDWriteTextFormat,
+        brush: &ID2D1SolidColorBrush,
+        width: f32,
+        height: f32,
+        text: &str,
+    ) {
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        let rect = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: width,
+            bottom: height,
+        };
+        unsafe {
+            // SAFETY: The context, format, brush, and rectangle are valid for this draw call.
+            context.DrawText(
+                &text,
+                text_format,
+                &rect,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
     }
 
     /// Get current DPI
@@ -391,6 +538,22 @@ impl super::Renderer for Direct2DRenderer {
 
     fn dpi(&self) -> u32 {
         self.dpi()
+    }
+
+    fn render_with_hover(&self, close_button_hovered: bool) -> windows::core::Result<()> {
+        self.render(close_button_hovered)
+    }
+
+    fn set_invalid_format(&mut self) -> windows::core::Result<()> {
+        Direct2DRenderer::set_invalid_format(self)
+    }
+
+    fn backend_name(&self) -> &'static str {
+        if self.use_composition {
+            "Direct2DComposition"
+        } else {
+            "Direct2D"
+        }
     }
 }
 
@@ -548,6 +711,31 @@ mod tests {
         assert_eq!(
             premultiplied_bgra_pixels(&[255, 128, 64, 128, 11, 22, 33, 0]),
             [32, 64, 128, 128, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn image_destination_rect_rejects_invalid_dimensions_and_too_small_areas() {
+        assert!(image_destination_rect(100.0, 100.0, 0, 10).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 0).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 10).is_none());
+    }
+
+    #[test]
+    fn direct2d_new_returns_an_error_for_an_invalid_hwnd() {
+        let result =
+            Direct2DRenderer::new(HWND::default(), 100, 80, 96, image::RgbaImage::new(1, 1));
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn window_status_returns_the_expected_visible_text() {
+        assert_eq!(WindowStatus::Loading.text(), "Cargando...");
+        assert_eq!(WindowStatus::Image.text(), "");
+        assert_eq!(
+            WindowStatus::InvalidFormat.text(),
+            "El formato del archivo no es válido"
         );
     }
 }

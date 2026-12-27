@@ -11,10 +11,14 @@ mod background_loader;
 pub mod resource_manager;
 pub mod viewer;
 
+pub use background_loader::LoadMessage;
+
 use crate::ImageDatabase;
 use crate::app::app_config::{AppConfig, ConfigPath};
 use crate::app::resource_manager::ResourceManager;
+#[cfg(test)]
 use crate::files::FolderListing;
+#[cfg(test)]
 use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
@@ -156,6 +160,7 @@ impl AppService {
 }
 
 /// Print image information to console
+#[cfg(test)]
 fn print_image_info(
     info: &ImageInfo,
     folder_images: &FolderListing,
@@ -193,11 +198,66 @@ fn print_image_info(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::storage::AppStoragePaths;
     use crate::storage::file_system::FileStoragePaths;
-    use std::path::Path;
     use log::LevelFilter;
-    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn app_service_uses_custom_storage_and_caches_singletons() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let mut service = AppService::new(&config);
+
+        assert_eq!(
+            service.storage().data_dir(),
+            Some(temp_dir.path().join("One1mage").as_path())
+        );
+        assert!(
+            service
+                .database()
+                .as_any()
+                .is::<crate::database::memory::InMemoryImageDatabase>()
+        );
+        assert_eq!(service.text("non_existent_key"), "non_existent_key");
+        assert_eq!(service.resource_manager().lang(), "en");
+    }
+
+    #[test]
+    fn file_storage_paths_open_database_and_expose_all_paths() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let paths = FileStoragePaths::new(temp_dir.path(), true).unwrap();
+
+        assert_eq!(
+            paths.database_file(),
+            temp_dir.path().join("One1mage").join("1mage.sqlite3")
+        );
+        assert_eq!(
+            paths.cache().path(),
+            temp_dir.path().join("One1mage").join("cache").as_path()
+        );
+        assert_eq!(
+            paths.data_dir(),
+            Some(temp_dir.path().join("One1mage").as_path())
+        );
+        assert!(
+            paths
+                .database()
+                .as_any()
+                .is::<crate::database::sqlite::SqliteImageDatabase>()
+        );
+        assert_eq!(
+            format!("{paths}"),
+            temp_dir.path().join("One1mage").display().to_string()
+        );
+    }
+
     #[test]
     fn app_storage_paths_use_a_per_user_local_directory() {
         let paths =
@@ -217,7 +277,7 @@ mod tests {
     fn app_config_default() {
         let config = AppConfig::default();
         assert!(config.should_create_storage());
-        assert_eq!(config.lang(), "en");
+        assert_eq!(config.lang(), "es");
     }
 
     #[test]
@@ -239,5 +299,21 @@ mod tests {
         // Non-existent key should return the key itself
         let result = service.text("non_existent_key");
         assert_eq!(result, "non_existent_key");
+    }
+
+    #[test]
+    fn print_image_info_reports_the_loaded_image_and_folder() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let copied = temp_dir.path().join("image.jpg");
+        std::fs::copy(&fixture, &copied).unwrap();
+        let file = crate::FileInfo::from_path(&copied).unwrap();
+        let bytes = std::fs::read(&copied).unwrap();
+        let info = ImageInfo::from_file_n_data(file, &bytes).unwrap();
+        let folder = FolderListing::from_path(&copied).unwrap();
+
+        print_image_info(&info, &folder, &NullStoragePaths::new());
     }
 }

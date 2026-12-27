@@ -82,8 +82,10 @@ carpeta de cada skill en este repo es la única fuente de verdad, sin copias:
 
 ## Cosas fáciles de pasar por alto
 
-- Sin argumento, `core/src/cli/mod.rs` usa una ruta de fixture hardcodeada de desarrollo
-  (marcada TODO; la rama de error de uso está comentada).
+- Sin argumento o con ruta inexistente/no-archivo, `core/src/cli/mod.rs`
+  muestra un msgbox previo a la ventana (con el detalle de uso por consola
+  cuando falta el argumento) y termina; con varios archivos de imagen se
+  usa solo el primero.
 - Directorio de datos `%LOCALAPPDATA%\One1mage\`, archivo de BD **`1mage.sqlite3`**
   (`storage/file_system.rs`), esquema v2 migrado secuencialmente en
   `database/sqlite.rs`. El ID de imagen es un UUID v5 determinista de su SHA-256.

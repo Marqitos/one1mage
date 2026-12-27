@@ -134,6 +134,43 @@ pub fn image_area_dimensions(width: u32, height: u32, dpi: u32) -> ((f32, f32), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::{
+        Win32::{
+            Foundation::{HINSTANCE, LPARAM, LRESULT, POINT, WPARAM},
+            Graphics::Gdi::ClientToScreen,
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{
+                CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW,
+                SW_SHOW, ShowWindow, UnregisterClassW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+            },
+        },
+        core::w,
+    };
+
+    unsafe extern "system" fn test_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn app_window() -> AppWindow {
+        AppWindow {
+            renderer: None,
+            arrow_cursor: windows::Win32::UI::WindowsAndMessaging::HCURSOR::default(),
+            hand_cursor: windows::Win32::UI::WindowsAndMessaging::HCURSOR::default(),
+            dpi: 96,
+            visible: true,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: crate::window::WindowConfig::default(),
+            image_receiver: None,
+        }
+    }
 
     #[test]
     fn image_area_keeps_margins_and_uses_the_full_window_height() {
@@ -149,5 +186,85 @@ mod tests {
         assert!(close_button_contains_dip(1000.0, 50.0, 1000.0));
         assert!(!close_button_contains_dip(1000.0, 51.0, 1000.0));
         assert!(!close_button_contains_dip(949.0, 10.0, 1000.0));
+    }
+
+    #[test]
+    fn invalid_hwnds_return_no_hit_test() {
+        let state = app_window();
+
+        assert_eq!(hit_test(HWND::default(), &state, LPARAM(0)), None);
+        assert_eq!(
+            close_button_contains(HWND::default(), &state, LPARAM(0)),
+            None
+        );
+    }
+
+    #[test]
+    fn image_area_dimensions_handle_zero_dpi_and_zero_size() {
+        assert_eq!(image_area_dimensions(0, 0, 0), ((0.0, 0.0), (0.0, 0.0)));
+    }
+
+    #[test]
+    fn real_window_hit_testing_covers_edges_title_and_client_area() {
+        let module = unsafe { GetModuleHandleW(None) }.unwrap();
+        let instance = HINSTANCE(module.0);
+        let class_name = w!("One1mageHitTestCoverage");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(test_window_proc),
+            hInstance: instance,
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        assert_ne!(unsafe { RegisterClassW(&class) }, 0);
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!("One1mage hit-test coverage"),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                100,
+                80,
+                None,
+                None,
+                instance,
+                None,
+            )
+        }
+        .unwrap();
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        let state = app_window();
+        let (width, _) = client_size(hwnd).unwrap();
+        let point = |x: i32, y: i32| {
+            let mut point = POINT { x, y };
+            unsafe {
+                ClientToScreen(hwnd, &mut point).unwrap();
+            }
+            LPARAM(((point.x as u32) | ((point.y as u32) << 16)) as isize)
+        };
+
+        assert_eq!(
+            hit_test(hwnd, &state, point(width as i32 - 10, 10)),
+            Some(HTCLIENT)
+        );
+        assert_eq!(hit_test(hwnd, &state, point(1, 1)), Some(HTTOPLEFT));
+        assert_eq!(hit_test(hwnd, &state, point(50, 1)), Some(HTTOP));
+        assert_eq!(hit_test(hwnd, &state, point(50, 20)), Some(HTCAPTION));
+        assert_eq!(
+            close_button_contains(
+                hwnd,
+                &state,
+                LPARAM((((width as i32 - 10) as u32) | (10u32 << 16)) as isize),
+            ),
+            Some(true)
+        );
+
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+            let _ = UnregisterClassW(class_name, instance);
+        }
     }
 }

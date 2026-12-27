@@ -13,6 +13,8 @@ pub mod hit_test;
 pub mod message_loop;
 pub mod win32;
 
+use crate::app::LoadMessage;
+use crate::display::DisplayConfig;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -49,27 +51,31 @@ impl Default for WindowConfig {
 /// High-level window wrapper
 pub struct Window {
     hwnd: HWND,
-    app_window: AppWindow,
+    app_window: Box<AppWindow>,
     config: WindowConfig,
 }
 
 impl Window {
     /// Create a new window without an image
     pub fn new(config: WindowConfig) -> Result<Self> {
-        Self::new_with_receiver(config, None)
+        Self::new_with_receiver(config, DisplayConfig::default(), None)
     }
 
-    /// Create a new window with an optional background image receiver
+    /// Create a new window with an optional background image receiver.
+    /// The renderer is created once, inside the native window, through
+    /// the display factory (composition / Direct2D / GDI fallback).
     pub fn new_with_receiver(
         config: WindowConfig,
-        image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+        display_config: DisplayConfig,
+        image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
     ) -> Result<Self> {
         // Initialize DPI awareness
         init_per_monitor_dpi_awareness_v2()?;
 
         // Create window class and window with a placeholder image (1x1 transparent)
         let placeholder_image = image::RgbaImage::new(1, 1);
-        let (hwnd, app_window) = win32::create_window(&config, placeholder_image, image_receiver)?;
+        let (hwnd, app_window) =
+            win32::create_window(&config, &display_config, placeholder_image, image_receiver)?;
 
         Ok(Self {
             hwnd,
@@ -97,9 +103,22 @@ impl Window {
         Ok(())
     }
 
+    /// Show the invalid-format status text in the window
+    pub fn show_invalid_format(&mut self) -> Result<()> {
+        self.app_window.show_invalid_format()
+    }
+
+    /// Backend name of the active renderer, if one was created.
+    pub fn backend_name(&self) -> Option<&'static str> {
+        self.app_window
+            .renderer
+            .as_deref()
+            .map(|renderer| renderer.backend_name())
+    }
+
     /// Run the message loop
-    pub fn run(self) -> Result<()> {
-        run_message_loop(self.hwnd, self.app_window)
+    pub fn run(mut self) -> Result<()> {
+        run_message_loop(self.hwnd, &mut self.app_window)
     }
 
     /// Get the window handle
@@ -111,6 +130,15 @@ impl Window {
     pub fn config(&self) -> &WindowConfig {
         &self.config
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_window(hwnd: HWND, app_window: AppWindow, config: WindowConfig) -> Self {
+        Self {
+            hwnd,
+            app_window: Box::new(app_window),
+            config,
+        }
+    }
 }
 
 pub use cursor::{StandardCursors, load_standard_cursors};
@@ -119,3 +147,44 @@ pub use hit_test::{close_button_contains_dip, hit_test};
 pub use message_loop::run_message_loop;
 /// Re-export key types
 pub use win32::AppWindow;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
+
+    fn app_window() -> AppWindow {
+        AppWindow {
+            renderer: None,
+            arrow_cursor: HCURSOR::default(),
+            hand_cursor: HCURSOR::default(),
+            dpi: 96,
+            visible: false,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: WindowConfig::default(),
+            image_receiver: None,
+        }
+    }
+
+    #[test]
+    fn window_exposes_configuration_and_handles_a_placeholder_image() {
+        let config = WindowConfig::default();
+        let mut window = Window {
+            hwnd: HWND::default(),
+            app_window: Box::new(app_window()),
+            config: config.clone(),
+        };
+
+        assert_eq!(window.hwnd(), HWND::default());
+        assert_eq!(window.config().title, config.title);
+        assert!(window.display_image(image::RgbaImage::new(1, 1)).is_ok());
+    }
+
+    #[test]
+    fn window_new_executes_the_native_creation_path() {
+        let _ = Window::new(WindowConfig::default());
+    }
+}
