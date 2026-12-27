@@ -14,9 +14,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: tests de `cli::parse` con todas las opciones en cualquier
   orden, `--help` sin imagen, y argumento posicional primero en verde.
 
-- [ ] T2. Carga de `config.json` y precedencia de valores en
+- [x] T2. Carga de `config.json` y precedencia de valores en
   `src/app/app_config.rs`: CLI > archivo > defecto; resolución de idioma
   CLI > config > sistema > inglés; tolerancia a valores corruptos.
+  `--config` acepta rutas y palabras clave `localappdata|appdata|programdata`.
+  `--verbose` equivale a `--log=debug`.
   (RF-1 a RF-4, RF-11 a RF-13)
   Hecho cuando: tests de carga de archivo, precedencia, valor corrupto
   ignorado con aviso en registro, y resolución de idioma en verde.
