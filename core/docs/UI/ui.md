@@ -8,7 +8,7 @@ la spec activa (`specs/002-core-configuracion/spec.md`).
 ## Dimensiones y lienzo
 
 - Ventana: 1920×1080 píxeles. (Tamaño del escritorio del prototipo)
-- La ventana se muestra maximizada utilizando toda la ventana excepto la barra de inicio de Windows
+- La ventana se muestra maximizada utilizando toda la ventana excepto la barra de inicio de Windows (área cliente completa: 0, 0 a 1920×1042).
 
 ## Área de imagen
 

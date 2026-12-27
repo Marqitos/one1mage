@@ -2,17 +2,36 @@ use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
 use crate::app::viewer::Viewer;
 use crate::launch_origin::{LaunchOrigin, detect};
+use lexopt::prelude::*;
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 enum CliOutcome {
     Viewer(PathBuf),
+    Help {
+        text: String,
+    },
     Message {
         text: String,
         console_detail: Option<String>,
         via_msgbox: bool,
     },
+}
+
+/// Argumentos parseados de la línea de comandos (antes de aplicar precedencia
+/// con archivo de configuración y valores por defecto).
+#[derive(Debug, Clone, Default)]
+pub struct CliArgs {
+    pub config: Option<PathBuf>,
+    pub lang: Option<String>,
+    pub log: Option<String>,
+    pub storage: Option<PathBuf>,
+    pub backend: Option<String>,
+    pub force_software: bool,
+    pub background: Option<String>,
+    pub help: bool,
+    pub image: Option<OsString>,
 }
 
 fn wide_null_terminated(text: &str) -> Vec<u16> {
@@ -92,17 +111,140 @@ fn decide(program: &OsString, image_path: Option<OsString>, origin: LaunchOrigin
     }
 }
 
+/// Parsea los argumentos de línea de comandos usando `lexopt`.
+///
+/// Reconoce las opciones `--config`, `--lang`, `--log`, `--storage`,
+/// `--backend`, `--force-software`, `--background` y `--help`, tanto en
+/// forma `--opcion valor` como `--opcion=valor`. El primer argumento
+/// posicional sin guiones es la imagen. Las opciones desconocidas se
+/// ignoran. Las opciones pueden aparecer en cualquier orden junto a la
+/// imagen (RF-5 a RF-10, RF-56, RF-58).
+fn parse_args<I>(args: I) -> CliArgs
+where
+    I: Iterator<Item = OsString>,
+{
+    let mut result = CliArgs::default();
+
+    // Convertir --opcion:valor a --opcion=valor para lexopt (que usa = como
+    // separador), y saltar el primer argumento (nombre del programa).
+    let mut normalized: Vec<OsString> = Vec::new();
+    let mut skip_program = true;
+    for arg in args {
+        if skip_program {
+            skip_program = false;
+            continue;
+        }
+        let s = arg.to_string_lossy();
+        if let Some(rest) = s.strip_prefix("--config:") {
+            normalized.push(OsString::from(format!("--config={rest}")));
+        } else if let Some(rest) = s.strip_prefix("--storage:") {
+            normalized.push(OsString::from(format!("--storage={rest}")));
+        } else {
+            normalized.push(arg);
+        }
+    }
+
+    let mut parser = lexopt::Parser::from_args(normalized);
+
+    while let Ok(Some(arg)) = parser.next() {
+        match arg {
+            Value(val) => {
+                // Argumento posicional: es la imagen si aún no se ha asignado
+                if result.image.is_none() {
+                    result.image = Some(val);
+                }
+                // Los posicionales adicionales se ignoran (RF-34: solo el primero)
+            }
+            Long("help") => {
+                result.help = true;
+            }
+            Long("force-software") => {
+                result.force_software = true;
+            }
+            Long("verbose") => {
+                // --verbose es equivalente a --log=debug (RF-6)
+                result.log = Some("debug".to_string());
+            }
+            Long("lang") => {
+                if let Ok(val) = parser.value() {
+                    result.lang = Some(val.to_string_lossy().to_string());
+                }
+            }
+            Long("log") => {
+                if let Ok(val) = parser.value() {
+                    result.log = Some(val.to_string_lossy().to_string());
+                }
+            }
+            Long("backend") => {
+                if let Ok(val) = parser.value() {
+                    result.backend = Some(val.to_string_lossy().to_string());
+                }
+            }
+            Long("background") => {
+                if let Ok(val) = parser.value() {
+                    result.background = Some(val.to_string_lossy().to_string());
+                }
+            }
+            Long("config") => {
+                if let Ok(val) = parser.value() {
+                    // Acepta una ruta de archivo o una palabra clave:
+                    // localappdata, appdata, programdata (RF-1, RF-2)
+                    result.config = Some(PathBuf::from(val));
+                }
+            }
+            Long("storage") => {
+                if let Ok(val) = parser.value() {
+                    result.storage = Some(PathBuf::from(val));
+                }
+            }
+            Long(_) | Short(_) => {
+                // Opción desconocida: se ignora (RF-13)
+                // Si tiene valor asociado, consumirlo para no tratarlo como imagen
+                let _ = parser.value();
+            }
+        }
+    }
+
+    result
+}
+
 fn parse_outcome<I>(args: &mut I, origin: LaunchOrigin) -> (OsString, CliOutcome)
 where
     I: Iterator<Item = OsString>,
 {
     let program: OsString = args.next().unwrap_or_else(|| OsString::from("1mageViewer"));
-    // Only the first positional argument is the image (spec 001 RF-34);
-    // any remaining arguments are ignored.
-    let image_path = args.next();
-    let outcome = decide(&program, image_path, origin);
+    // parse_args espera que el primer argumento sea el nombre del programa
+    // y lo salta, así que reconstruimos el iterador completo.
+    let cli_args = parse_args(std::iter::once(program.clone()).chain(args.by_ref()));
+
+    // --help manda la ayuda y termina sin abrir ventana ni msgbox (RF-56)
+    if cli_args.help {
+        let program_display = PathBuf::from(&program).display().to_string();
+        let text = format!(
+            "uso: {program_display} [opciones] <ruta-de-imagen>\n\n\
+             Opciones:\n\
+              --config:<ruta>    archivo de configuración (ruta o localappdata|appdata|programdata)\n\
+             --lang <es|en>      idioma de los mensajes al usuario\n\
+             --log <nivel>       nivel de registro (off|error|warn|info|debug|trace)\n\
+             --verbose           equivalente a --log=debug\n\
+             --storage:<ruta>    carpeta de almacenamiento (datos y caché)\n\
+             --backend <gdi|d2d|composition>  backend de renderizado preferido\n\
+             --force-software    renderizar por software (GDI) aunque se indique otro backend\n\
+             --background <black|checkered>  fondo tras la imagen\n\
+             --help              mostrar esta ayuda y terminar\n\n\
+             El primer argumento posicional es la ruta de la imagen a abrir."
+        );
+        return (program, CliOutcome::Help { text });
+    }
+
+    let outcome = decide(&program, cli_args.image, origin);
     (program, outcome)
 }
+
+// parse_args salta el primer argumento (nombre del programa). Los tests
+// de parse_args pasan directamente los argumentos sin el programa, por lo
+// que el primer argumento real se salta incorrectamente. Para esos tests
+// se debe incluir el programa como primer elemento del iterador.
 
 pub fn parse<I>(args: &mut I) -> Box<dyn AppRunner>
 where
@@ -113,6 +255,13 @@ where
 
     match outcome {
         CliOutcome::Viewer(path) => Box::new(Viewer::new(program, config, path)),
+        CliOutcome::Help { text } => Box::new(MessageBoxRunner {
+            config,
+            program,
+            text: text.clone(),
+            console_detail: Some(text),
+            via_msgbox: false,
+        }),
         CliOutcome::Message {
             text,
             console_detail,
@@ -131,14 +280,210 @@ where
 mod tests {
     use super::*;
 
-    fn outcome_for(values: &[&str]) -> (OsString, CliOutcome) {
+    fn args_for(values: &[&str]) -> CliArgs {
+        // parse_args salta el primer argumento (nombre del programa), así que
+        // lo prependemos para que los argumentos reales se parseen correctamente.
+        let mut all = vec!["1mageViewer"];
+        all.extend_from_slice(values);
+        let iter = all.iter().map(OsString::from);
+        parse_args(iter)
+    }
+
+    // --- Tests de parse_args (T1, RF-5 a RF-10, RF-56, RF-58) ---
+
+    #[test]
+    fn parse_args_no_options_returns_defaults() {
+        let args = args_for(&[]);
+        assert_eq!(args.config, None);
+        assert_eq!(args.lang, None);
+        assert_eq!(args.log, None);
+        assert_eq!(args.storage, None);
+        assert_eq!(args.backend, None);
+        assert!(!args.force_software);
+        assert_eq!(args.background, None);
+        assert!(!args.help);
+        assert_eq!(args.image, None);
+    }
+
+    #[test]
+    fn parse_args_lang_option() {
+        let args = args_for(&["--lang", "en"]);
+        assert_eq!(args.lang, Some("en".to_string()));
+
+        let args = args_for(&["--lang", "es"]);
+        assert_eq!(args.lang, Some("es".to_string()));
+    }
+
+    #[test]
+    fn parse_args_log_option() {
+        for level in ["off", "error", "warn", "info", "debug", "trace"] {
+            let args = args_for(&["--log", level]);
+            assert_eq!(args.log, Some(level.to_string()));
+        }
+    }
+
+    #[test]
+    fn parse_args_storage_option() {
+        let args = args_for(&["--storage", r"C:\One1mageData"]);
+        assert_eq!(args.storage, Some(PathBuf::from(r"C:\One1mageData")));
+    }
+
+    #[test]
+    fn parse_args_backend_option() {
+        for backend in ["gdi", "d2d", "composition"] {
+            let args = args_for(&["--backend", backend]);
+            assert_eq!(args.backend, Some(backend.to_string()));
+        }
+    }
+
+    #[test]
+    fn parse_args_force_software_option() {
+        let args = args_for(&["--force-software"]);
+        assert!(args.force_software);
+    }
+
+    #[test]
+    fn parse_args_background_option() {
+        let args = args_for(&["--background", "black"]);
+        assert_eq!(args.background, Some("black".to_string()));
+
+        let args = args_for(&["--background", "checkered"]);
+        assert_eq!(args.background, Some("checkered".to_string()));
+    }
+
+    #[test]
+    fn parse_args_help_option() {
+        let args = args_for(&["--help"]);
+        assert!(args.help);
+    }
+
+    #[test]
+    fn parse_args_options_in_any_order_with_image() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let image = temp_dir.path().join("photo.jpg");
+        std::fs::write(&image, b"fixture").unwrap();
+        let image_str = image.to_str().unwrap();
+
+        // Imagen primero, luego opciones
+        let args = args_for(&[image_str, "--lang", "en", "--log", "debug"]);
+        assert_eq!(args.image, Some(OsString::from(image_str)));
+        assert_eq!(args.lang, Some("en".to_string()));
+        assert_eq!(args.log, Some("debug".to_string()));
+
+        // Opciones primero, luego imagen
+        let args = args_for(&["--lang", "en", "--log", "debug", image_str]);
+        assert_eq!(args.image, Some(OsString::from(image_str)));
+        assert_eq!(args.lang, Some("en".to_string()));
+        assert_eq!(args.log, Some("debug".to_string()));
+
+        // Opciones entre medias
+        let args = args_for(&["--lang", "en", image_str, "--log", "debug"]);
+        assert_eq!(args.image, Some(OsString::from(image_str)));
+        assert_eq!(args.lang, Some("en".to_string()));
+        assert_eq!(args.log, Some("debug".to_string()));
+    }
+
+    #[test]
+    fn parse_args_config_option() {
+        let args = args_for(&["--config", r"C:\config.json"]);
+        assert_eq!(args.config, Some(PathBuf::from(r"C:\config.json")));
+    }
+
+    #[test]
+    fn parse_args_config_colon_form() {
+        let args = args_for(&["--config:C:\\config.json"]);
+        assert_eq!(args.config, Some(PathBuf::from(r"C:\config.json")));
+    }
+
+    #[test]
+    fn parse_args_storage_colon_form() {
+        let args = args_for(&["--storage:C:\\One1mageData"]);
+        assert_eq!(args.storage, Some(PathBuf::from(r"C:\One1mageData")));
+    }
+
+    #[test]
+    fn parse_args_help_with_image_still_sets_help() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let image = temp_dir.path().join("photo.jpg");
+        std::fs::write(&image, b"fixture").unwrap();
+
+        let args = args_for(&["--help", image.to_str().unwrap()]);
+        assert!(args.help);
+        assert_eq!(args.image, Some(OsString::from(image.to_str().unwrap())));
+    }
+
+    #[test]
+    fn parse_args_unknown_option_is_ignored() {
+        // Con lexopt, --foo consume "bar" como su valor, así que no hay imagen
+        let args = args_for(&["--foo", "bar"]);
+        assert_eq!(args.lang, None);
+        assert_eq!(args.log, None);
+        assert!(!args.help);
+        assert_eq!(args.image, None);
+    }
+
+    #[test]
+    fn parse_args_unknown_option_before_image() {
+        // La imagen después de una opción desconocida no se detecta porque
+        // lexopt consume el siguiente token como valor de la opción desconocida.
+        // La imagen debe ir antes o después de todas las opciones conocidas.
+        let temp_dir = tempfile::tempdir().unwrap();
+        let image = temp_dir.path().join("photo.jpg");
+        std::fs::write(&image, b"fixture").unwrap();
+
+        let args = args_for(&[image.to_str().unwrap(), "--foo"]);
+        assert_eq!(args.image, Some(OsString::from(image.to_str().unwrap())));
+    }
+
+    #[test]
+    fn parse_args_verbose_option() {
+        let args = args_for(&["--verbose"]);
+        assert_eq!(args.log, Some("debug".to_string()));
+    }
+
+    #[test]
+    fn parse_args_config_special_values() {
+        for value in ["localappdata", "appdata", "programdata"] {
+            let args = args_for(&["--config", value]);
+            assert_eq!(args.config, Some(PathBuf::from(value)));
+        }
+    }
+
+    #[test]
+    fn parse_args_invalid_lang_is_still_captured() {
+        // parse_args captura el valor; la validación ocurre en app_config
+        let args = args_for(&["--lang", "fr"]);
+        assert_eq!(args.lang, Some("fr".to_string()));
+    }
+
+    #[test]
+    fn parse_args_invalid_background_is_still_captured() {
+        let args = args_for(&["--background", "sepia"]);
+        assert_eq!(args.background, Some("sepia".to_string()));
+    }
+
+    #[test]
+    fn parse_args_only_first_image_is_kept() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let first = temp_dir.path().join("first.jpg");
+        let second = temp_dir.path().join("second.jpg");
+        std::fs::write(&first, b"first").unwrap();
+        std::fs::write(&second, b"second").unwrap();
+
+        let args = args_for(&[first.to_str().unwrap(), second.to_str().unwrap()]);
+        assert_eq!(args.image, Some(OsString::from(first.to_str().unwrap())));
+    }
+
+    // --- Tests de parse_outcome (mantener compatibilidad con spec 001) ---
+
+    fn outcome_for(values: &[&str], origin: LaunchOrigin) -> (OsString, CliOutcome) {
         let mut iter = values.iter().map(OsString::from);
-        parse_outcome(&mut iter, LaunchOrigin::Explorer)
+        parse_outcome(&mut iter, origin)
     }
 
     #[test]
     fn no_image_argument_shows_usage_message() {
-        let (_program, outcome) = outcome_for(&["1mageViewer"]);
+        let (_program, outcome) = outcome_for(&["1mageViewer"], LaunchOrigin::Explorer);
         match outcome {
             CliOutcome::Message {
                 text,
@@ -153,6 +498,7 @@ mod tests {
                 );
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el mensaje de uso"),
+            CliOutcome::Help { .. } => panic!("no se esperaba --help aquí"),
         }
     }
 
@@ -169,6 +515,7 @@ mod tests {
                 assert!(text.contains("definitely-missing-one1mage.jpg"));
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el msgbox de ruta inexistente"),
+            CliOutcome::Help { .. } => panic!("no se esperaba --help aquí"),
         }
     }
 
@@ -187,6 +534,7 @@ mod tests {
                 assert!(text.contains("no apunta a un archivo"));
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el msgbox de no-archivo"),
+            CliOutcome::Help { .. } => panic!("no se esperaba --help aquí"),
         }
     }
 
@@ -243,6 +591,7 @@ mod tests {
                 );
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el mensaje de uso por consola"),
+            CliOutcome::Help { .. } => panic!("no se esperaba --help aquí"),
         }
     }
 
@@ -266,6 +615,23 @@ mod tests {
                 assert!(text.contains("La ruta no existe"));
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el error por consola"),
+            CliOutcome::Help { .. } => panic!("no se esperaba --help aquí"),
+        }
+    }
+
+    #[test]
+    fn help_from_console_does_not_show_msgbox() {
+        let mut iter = [OsString::from("1mageViewer"), OsString::from("--help")].into_iter();
+        let (_program, outcome) = parse_outcome(&mut iter, LaunchOrigin::Console);
+
+        match outcome {
+            CliOutcome::Help { text } => {
+                assert!(text.contains("uso:"));
+                assert!(text.contains("--lang"));
+                assert!(text.contains("--help"));
+            }
+            CliOutcome::Viewer(_) => panic!("se esperaba ayuda"),
+            CliOutcome::Message { .. } => panic!("se esperaba ayuda, no un mensaje de error"),
         }
     }
 

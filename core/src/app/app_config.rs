@@ -13,6 +13,12 @@ pub struct AppConfig {
     log_level: log::LevelFilter,
     /// Storage path
     storage_path: ConfigPath,
+    /// Preferred rendering backend: "gdi", "d2d" or "composition"
+    backend: String,
+    /// Force software rendering (GDI) even if another backend is preferred
+    force_software: bool,
+    /// Window background: "black" or "checkered"
+    background: String,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +36,9 @@ impl AppConfig {
             lang,
             log_level,
             storage_path: ConfigPath::default(),
+            backend: "d2d".to_string(),
+            force_software: false,
+            background: "black".to_string(),
         }
     }
 
@@ -45,6 +54,9 @@ impl AppConfig {
             lang,
             log_level,
             storage_path: ConfigPath::new(custom_path),
+            backend: "d2d".to_string(),
+            force_software: false,
+            background: "black".to_string(),
         }
     }
 
@@ -66,6 +78,21 @@ impl AppConfig {
     /// Get custom storage path if set
     pub fn storage_path(&self) -> &ConfigPath {
         &self.storage_path
+    }
+
+    /// Get the preferred rendering backend
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    /// Check if software rendering is forced
+    pub fn force_software(&self) -> bool {
+        self.force_software
+    }
+
+    /// Get the window background style
+    pub fn background(&self) -> &str {
+        &self.background
     }
 }
 

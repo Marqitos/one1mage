@@ -5,9 +5,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 1: CLI y configuración
 
-- [ ] T1. Parseo de argumentos de línea de comandos en `src/cli/mod.rs`:
+- [x] T1. Parseo de argumentos de línea de comandos en `src/cli/mod.rs`:
   `--config`, `--lang`, `--log`, `--storage`, `--backend`, `--force-software`,
-  `--background`, `--help` y el argumento posicional de imagen.
+  `--background`, `--verbose`, `--help` y el argumento posicional de imagen.
+  `--config` acepta rutas y palabras clave `localappdata|appdata|programdata`.
+  `--verbose` equivale a `--log=debug`. Usa `lexopt`.
   (RF-1 a RF-10, RF-56, RF-58)
   Hecho cuando: tests de `cli::parse` con todas las opciones en cualquier
   orden, `--help` sin imagen, y argumento posicional primero en verde.

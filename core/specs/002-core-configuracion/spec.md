@@ -275,6 +275,8 @@ ejecución desde el registro.
 - La carpeta se identificará en la base de datos como entidad propia,
   separada de los archivos que contiene, de modo que renombrarla o
   moverla actualice una única ruta registrada (RF-47).
+- Dependencia `lexopt` para el parseo de argumentos de línea de comandos
+  (RF-5 a RF-10, RF-56, RF-58).
 
 ## Casos límite
 
