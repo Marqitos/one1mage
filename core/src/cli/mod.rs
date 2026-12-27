@@ -3,6 +3,7 @@ use crate::app::app_config::{
     AppConfig, Backend, Background, CliConfigValues, ConfigFile, LogLevel, apply_precedence,
     find_config_file,
 };
+use crate::app::resource_manager::ResourceManager;
 use crate::app::viewer::Viewer;
 use crate::launch_origin::{LaunchOrigin, detect};
 use lexopt::prelude::*;
@@ -86,13 +87,19 @@ impl AppRunner for MessageBoxRunner {
     }
 }
 
-fn decide(program: &OsString, image_path: Option<OsString>, origin: LaunchOrigin) -> CliOutcome {
+fn decide(
+    program: &OsString,
+    image_path: Option<OsString>,
+    origin: LaunchOrigin,
+    rm: &ResourceManager,
+) -> CliOutcome {
     let via_msgbox = origin == LaunchOrigin::Explorer;
     let Some(image_path) = image_path else {
         let program_display = PathBuf::from(program).display().to_string();
-        let detail = format!("uso: {program_display} <ruta-de-imagen>");
+        let text = rm.text_with("usage.no_image", &[("program", &program_display)]);
+        let detail = rm.text_with("usage.header", &[("program", &program_display)]);
         return CliOutcome::Message {
-            text: format!("Debe indicar la ruta de una imagen.\n\n{detail}"),
+            text,
             console_detail: Some(detail),
             via_msgbox,
         };
@@ -105,11 +112,13 @@ fn decide(program: &OsString, image_path: Option<OsString>, origin: LaunchOrigin
         via_msgbox,
     };
     match std::fs::metadata(&path) {
-        Err(_) => message(format!("La ruta no existe:\n{}", path.display())),
-        Ok(metadata) if !metadata.is_file() => message(format!(
-            "La ruta no apunta a un archivo:\n{}",
-            path.display()
+        Err(_) => message(rm.text_with(
+            "error.path_not_found",
+            &[("path", &path.display().to_string())],
         )),
+        Ok(metadata) if !metadata.is_file() => {
+            message(rm.text_with("error.not_a_file", &[("path", &path.display().to_string())]))
+        }
         Ok(_) => CliOutcome::Viewer(path),
     }
 }
@@ -256,28 +265,21 @@ where
     // y lo salta, así que reconstruimos el iterador completo.
     let cli_args = parse_args(std::iter::once(program.clone()).chain(args.by_ref()));
 
+    // Crear ResourceManager con el idioma de CLI (RF-15: mensajes desde ResourceManager)
+    let lang = cli_args.lang.as_deref().unwrap_or("es");
+    let rm = ResourceManager::new(lang);
+
     // --help manda la ayuda y termina sin abrir ventana ni msgbox (RF-56)
     if cli_args.help {
         let program_display = PathBuf::from(&program).display().to_string();
-        let text = format!(
-            "uso: {program_display} [opciones] <ruta-de-imagen>\n\n\
-             Opciones:\n\
-              --config:<ruta>    archivo de configuración (ruta o localappdata|appdata|programdata)\n\
-             --lang <es|en>      idioma de los mensajes al usuario\n\
-             --log <nivel>       nivel de registro (off|error|warn|info|debug|trace)\n\
-             --verbose           equivalente a --log=debug\n\
-             --storage:<ruta>    carpeta de almacenamiento (datos y caché)\n\
-             --backend <gdi|d2d|composition>  backend de renderizado preferido\n\
-             --force-software    renderizar por software (GDI) aunque se indique otro backend\n\
-             --background <black|checkered>  fondo tras la imagen\n\
-             --help              mostrar esta ayuda y terminar\n\n\
-             El primer argumento posicional es la ruta de la imagen a abrir."
-        );
+        let header = rm.text_with("usage.header", &[("program", &program_display)]);
+        let options = rm.text("usage.options");
+        let text = format!("{header}\n\n{options}");
         return (program, cli_args, CliOutcome::Help { text });
     }
 
     let image = cli_args.image.clone();
-    let outcome = decide(&program, image, origin);
+    let outcome = decide(&program, image, origin, &rm);
     (program, cli_args, outcome)
 }
 
@@ -544,10 +546,12 @@ mod tests {
                 via_msgbox,
             } => {
                 assert!(via_msgbox);
+                // `text` es el mensaje completo (usage.no_image en español)
                 assert!(text.contains("uso: 1mageViewer <ruta-de-imagen>"));
+                // `console_detail` es el header (usage.header con [opciones])
                 assert_eq!(
                     console_detail.as_deref(),
-                    Some("uso: 1mageViewer <ruta-de-imagen>")
+                    Some("uso: 1mageViewer [opciones] <ruta-de-imagen>")
                 );
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el mensaje de uso"),
@@ -640,7 +644,7 @@ mod tests {
                 assert!(!via_msgbox);
                 assert_eq!(
                     console_detail.as_deref(),
-                    Some("uso: 1mageViewer <ruta-de-imagen>")
+                    Some("uso: 1mageViewer [opciones] <ruta-de-imagen>")
                 );
             }
             CliOutcome::Viewer(_) => panic!("se esperaba el mensaje de uso por consola"),

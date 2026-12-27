@@ -1,3 +1,10 @@
 {
-  "display_name": "English"
+  "display_name": "English",
+  "error.no_app_data": "User configuration folder not found (LOCALAPPDATA)",
+  "usage.no_image": "You must specify the path of an image.\n\nusage: {program} <ruta-de-imagen>",
+  "error.path_not_found": "The path does not exist:\n{path}",
+  "error.not_a_file": "The path does not point to a file:\n{path}",
+  "usage.header": "usage: {program} [opciones] <ruta-de-imagen>",
+  "usage.options": "Options:\n  --config:<ruta>    configuration file (path or localappdata|appdata|programdata)\n  --lang <es|en>      user interface language\n  --log <nivel>       log level (off|error|warn|info|debug|trace)\n  --verbose           equivalent to --log=debug\n  --storage:<ruta>    storage folder (data and cache)\n  --backend <gdi|d2d|composition>  preferred rendering backend\n  --force-software    render by software (GDI) even if another backend is indicated\n  --background <black|checkered>  background behind the image\n  --help              show this help and exit\n\nThe first positional argument is the path of the image to open.",
+  "app.title": "One1mage"
 }
