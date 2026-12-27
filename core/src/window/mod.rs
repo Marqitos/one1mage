@@ -13,6 +13,7 @@ pub mod hit_test;
 pub mod message_loop;
 pub mod win32;
 
+use crate::app::LoadMessage;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -62,7 +63,7 @@ impl Window {
     /// Create a new window with an optional background image receiver
     pub fn new_with_receiver(
         config: WindowConfig,
-        image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+        image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
     ) -> Result<Self> {
         // Initialize DPI awareness
         init_per_monitor_dpi_awareness_v2()?;

@@ -21,7 +21,7 @@
       conversión del buffer nativo (BGR) a RGBA. (RF-3, RF-4, RF-5)
       Hecho cuando: test de escalada (dimensiones ≤ área, sin ampliar)
       en verde.
-- [ ] T5. Loader por fases: lectura de los primeros 64 KB, cálculo del
+- [x] T5. Loader por fases: lectura de los primeros 64 KB, cálculo del
       hash64K y lookup de candidato (con su primer pintado cacheado si
       existe); lectura del resto hasta completar los bytes en memoria;
       hash completo en paralelo a la decodificación WIC y emisión

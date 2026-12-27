@@ -11,6 +11,8 @@ mod background_loader;
 pub mod resource_manager;
 pub mod viewer;
 
+pub use background_loader::LoadMessage;
+
 use crate::ImageDatabase;
 use crate::app::app_config::{AppConfig, ConfigPath};
 use crate::app::resource_manager::ResourceManager;

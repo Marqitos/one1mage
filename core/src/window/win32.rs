@@ -3,6 +3,7 @@
 //! Contains the core window procedure, window class registration,
 //! and AppWindow state management.
 
+use crate::app::LoadMessage;
 use crate::renderer::d2d::Direct2DRenderer;
 use crate::window::{cursor, hit_test};
 
@@ -46,7 +47,7 @@ pub struct AppWindow {
     pub failure: Option<String>,
     pub config: super::WindowConfig,
     /// Channel receiver for background image loading
-    pub image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+    pub image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
 }
 
 impl AppWindow {
@@ -105,7 +106,7 @@ impl AppWindow {
 pub fn create_window(
     config: &super::WindowConfig,
     image: image::RgbaImage,
-    image_receiver: Option<std::sync::mpsc::Receiver<image::RgbaImage>>,
+    image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
 ) -> windows::core::Result<(HWND, AppWindow)> {
     unsafe {
         let module = GetModuleHandleW(None)?;
@@ -204,11 +205,20 @@ unsafe extern "system" fn window_proc(
             WM_IMAGE_LOADED => {
                 let state = &mut *state_ptr;
                 if let Some(receiver) = state.image_receiver.take()
-                    && let Ok(image) = receiver.try_recv()
-                    && let Some(renderer) = state.renderer.as_mut()
-                    && let Err(error) = renderer.update_image(image)
+                    && let Ok(message) = receiver.try_recv()
                 {
-                    state.record_failure(error);
+                    match message {
+                        LoadMessage::Scaled(image) | LoadMessage::Complete(image) => {
+                            if let Some(renderer) = state.renderer.as_mut()
+                                && let Err(error) = renderer.update_image(image)
+                            {
+                                state.record_failure(error);
+                            }
+                        }
+                        LoadMessage::InvalidFormat => {
+                            state.record_failure("El formato del archivo no es válido");
+                        }
+                    }
                 }
                 LRESULT(0)
             }

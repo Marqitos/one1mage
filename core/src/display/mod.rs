@@ -9,6 +9,7 @@
 //! 3. GDI/GDI+ (fallback, works everywhere)
 
 use crate::DisplayRendererFactory;
+use crate::app::LoadMessage;
 use crate::renderer::Renderer;
 use crate::window::{Window, WindowConfig};
 use image::RgbaImage;
@@ -57,7 +58,7 @@ pub struct DisplayHandle {
     renderer: Arc<Mutex<Option<Box<dyn Renderer>>>>,
     preview_width: u32,
     preview_height: u32,
-    image_sender: Option<std::sync::mpsc::Sender<RgbaImage>>,
+    image_sender: Option<std::sync::mpsc::Sender<LoadMessage>>,
 }
 
 impl DisplayHandle {
@@ -67,7 +68,7 @@ impl DisplayHandle {
     }
 
     /// Get the sender for background image loading
-    pub fn image_sender(&self) -> Option<std::sync::mpsc::Sender<RgbaImage>> {
+    pub fn image_sender(&self) -> Option<std::sync::mpsc::Sender<LoadMessage>> {
         self.image_sender.clone()
     }
 
@@ -83,9 +84,9 @@ impl DisplayHandle {
     }
 
     /// Send image from background thread (posts WM_IMAGE_LOADED message)
-    pub fn send_image(&self, image: RgbaImage) -> Result<()> {
+    pub fn send_image(&self, message: LoadMessage) -> Result<()> {
         if let Some(sender) = &self.image_sender {
-            sender.send(image).map_err(|_| {
+            sender.send(message).map_err(|_| {
                 windows::core::Error::new(
                     windows::core::HRESULT(0x80004005u32 as i32),
                     "Failed to send image to UI thread",
@@ -374,10 +375,21 @@ mod tests {
         assert_eq!(handle.preview_dimensions(), (100, 80));
         assert!(handle.image_sender().is_some());
         handle.set_image(RgbaImage::new(2, 2)).unwrap();
-        handle.send_image(RgbaImage::new(3, 3)).unwrap();
+        handle
+            .send_image(LoadMessage::Complete(RgbaImage::new(3, 3)))
+            .unwrap();
         let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
-        assert_eq!(received.dimensions(), (3, 3));
+        match received {
+            LoadMessage::Complete(image) => assert_eq!(image.dimensions(), (3, 3)),
+            LoadMessage::Scaled(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la imagen completa")
+            }
+        }
         drop(receiver);
-        assert!(handle.send_image(RgbaImage::new(4, 4)).is_err());
+        assert!(
+            handle
+                .send_image(LoadMessage::Complete(RgbaImage::new(4, 4)))
+                .is_err()
+        );
     }
 }

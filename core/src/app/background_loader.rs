@@ -1,13 +1,49 @@
 //! Background image loading service
 
 use image::RgbaImage;
-use log::debug;
-use std::sync::mpsc;
+use log::{debug, warn};
+use std::fs::File;
+use std::io::{self, Read};
+use std::sync::{Arc, mpsc};
 
 use crate::app::AppService;
 use crate::app::app_config::AppConfig;
 use crate::files::FileInfo;
+use crate::hash::SHA256;
 use crate::models::image_info::ImageInfo;
+use crate::wic::{decode_full, decode_scaled};
+
+const PREFIX_LEN: usize = 64 * 1024;
+
+#[derive(Debug)]
+pub enum LoadMessage {
+    Scaled(RgbaImage),
+    Complete(RgbaImage),
+    InvalidFormat,
+}
+
+fn read_file_bytes(file_info: &FileInfo) -> io::Result<(Vec<u8>, usize)> {
+    let mut file = File::open(file_info.path())?;
+    let mut prefix = [0; PREFIX_LEN];
+    let mut prefix_len = 0;
+
+    while prefix_len < prefix.len() {
+        let bytes_read = file.read(&mut prefix[prefix_len..])?;
+        if bytes_read == 0 {
+            break;
+        }
+        prefix_len += bytes_read;
+    }
+
+    let mut bytes = Vec::with_capacity(prefix_len);
+    bytes.extend_from_slice(&prefix[..prefix_len]);
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, prefix_len))
+}
+
+fn invalid_format(sender: &mpsc::Sender<LoadMessage>) {
+    let _ = sender.send(LoadMessage::InvalidFormat);
+}
 
 /// Service for loading images in background thread
 pub struct BackgroundImageLoader {
@@ -31,42 +67,88 @@ impl BackgroundImageLoader {
         file_info: &FileInfo,
         preview_width: u32,
         preview_height: u32,
-        sender: mpsc::Sender<RgbaImage>,
+        sender: mpsc::Sender<LoadMessage>,
     ) {
         let file_info = file_info.clone();
         let mut service = AppService::new(&self.config);
 
         std::thread::spawn(move || {
-            // Get database and image info first
-            let option_info = service.database().get_by_path(&file_info);
-
-            let _image_info = match option_info {
-                Some(image_info) => {
-                    // Load preview from cache
-                    debug!("Cargando imagen desde caché");
-                    let image = service.storage().cache().preview(
-                        &image_info,
-                        preview_width,
-                        preview_height,
-                        None,
-                    );
-                    // Send image to UI thread via channel
-                    let _ = sender.send(image);
-                    image_info
+            let (bytes, prefix_len) = match read_file_bytes(&file_info) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                    invalid_format(&sender);
+                    return;
                 }
-                None => {
-                    // Load full image from file
-                    debug!("Cargando imagen desde archivo");
-                    let (image, bytes) = file_info.load_image().unwrap();
-                    // Send image to UI thread via channel
-                    let _ = sender.send(image);
-                    let image_info = ImageInfo::from_file_n_data(file_info, &bytes).unwrap();
-                    // TODO: Guardar información en BBDD
-                    image_info
+            };
+            let hash64k = SHA256::from_slice(&bytes[..prefix_len]);
+            let candidate = service.database().get_by_partial(&file_info, &hash64k);
+            if let Some(candidate) = candidate {
+                debug!(
+                    "Candidato probable encontrado para '{}': {}",
+                    file_info.path().display(),
+                    candidate.hash
+                );
+            }
+
+            let bytes = Arc::<[u8]>::from(bytes);
+            let hash_bytes = Arc::clone(&bytes);
+            let hash_thread = std::thread::spawn(move || SHA256::from_slice(hash_bytes.as_ref()));
+
+            let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
+                Ok(image) => image,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar la vista previa de '{}': {error}",
+                        file_info.path().display()
+                    );
+                    let _ = hash_thread.join();
+                    invalid_format(&sender);
+                    return;
+                }
+            };
+            if sender.send(LoadMessage::Scaled(scaled)).is_err() {
+                let _ = hash_thread.join();
+                return;
+            }
+
+            let (complete, width, height) = match decode_full(&bytes) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar '{}': {error}",
+                        file_info.path().display()
+                    );
+                    let _ = hash_thread.join();
+                    invalid_format(&sender);
+                    return;
+                }
+            };
+            let full_hash = match hash_thread.join() {
+                Ok(hash) => hash,
+                Err(_) => {
+                    invalid_format(&sender);
+                    return;
                 }
             };
 
-            //let folder_images = FolderListing::from_file_info(&file_info);
+            let image_info = ImageInfo {
+                file: file_info.clone(),
+                hash: full_hash,
+                hash64k: Some(hash64k),
+                width,
+                height,
+                mime_type: file_info.expected_mime_type().to_string(),
+            };
+            let mut database = service.database().clone_box();
+            if let Err(error) = database.store_image_file(&image_info) {
+                warn!(
+                    "no se pudo guardar la asociación de '{}': {error}",
+                    file_info.path().display()
+                );
+            }
+
+            let _ = sender.send(LoadMessage::Complete(complete));
         });
     }
 }
@@ -97,8 +179,46 @@ mod tests {
 
         loader.begin_load(&file_info, 200, 200, sender);
 
-        let image = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(image.width() > 0);
-        assert!(image.height() > 0);
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        let scaled = match message {
+            LoadMessage::Scaled(image) => image,
+            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la vista previa escalada")
+            }
+        };
+        assert!(scaled.width() <= 200);
+        assert!(scaled.height() <= 200);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match message {
+            LoadMessage::Complete(image) => {
+                assert!(image.width() > 0);
+                assert!(image.height() > 0);
+            }
+            LoadMessage::Scaled(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la imagen completa")
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_sends_invalid_format_for_corrupt_image() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let fixture = temp_dir.path().join("corrupt.jpg");
+        std::fs::write(&fixture, b"not an image").unwrap();
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load(&file_info, 200, 200, sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(message, LoadMessage::InvalidFormat));
     }
 }
