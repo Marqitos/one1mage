@@ -18,9 +18,12 @@ plano—. Lectura del archivo en dos fases dentro de una sola pasada
    distinto o nuevo. Con candidato, la identidad es solo probable:
    nunca se da por válida sin el paso 3, pero su vista previa cacheada
    —generada al tamaño del área visible, así que al mostrarla la imagen
-   parece ya completamente abierta— (o su miniatura, si no hay preview)
-   se muestra ya como primer pintado mientras se decodifica el original
-   y se verifica el hash (RF-26/RF-30). La decodificación completa solo
+   parece ya completamente abierta— se muestra ya como primer pintado
+   mientras se decodifica el original y se verifica el hash (RF-26). Sin
+   preview cacheada, una preview transitoria de 256×256 solicitada a
+   Windows (solo su caché) ocupa ese primer pintado (RF-30); la
+   miniatura de 64×64 no se usa en la vista principal, sino en las
+   cajas de la galería de navegación (spec 002). La decodificación completa solo
    llega a notarse si el área visible crece más que la preview pintada.
    Tras el lookup se lee el resto del archivo hasta completar los bytes
    en memoria, sin volver a leer los primeros 64 KB.
@@ -52,8 +55,8 @@ plano—. Lectura del archivo en dos fases dentro de una sola pasada
    caché de Windows, sin pedir que se genere) extrayendo sus bits con
    `GetDIBits` (32bpp): si mide 64×64 se guarda como PBGRA crudo en
    `cache/<hash>/thumb/<resto>.pbgra` (tamaño fijo: sin dimensiones en
-   el nombre); si mide menos, se muestra solo como primer pintado
-   transitorio y no se guarda (RF-29/RF-35). Si Windows no la
+   el nombre); si mide menos, no se guarda (podrá mostrarse en su caja
+   de la galería, spec 002) (RF-29/RF-35). Si Windows no la
    proporciona, se continúa sin miniatura (RF-31).
 
 Errores: si el decoder WIC no puede abrir el frame o copiar los píxeles

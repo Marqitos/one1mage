@@ -49,17 +49,20 @@
       Hecho cuando: tests de clasificación de ancestros y de decisión
       por canal en verde; manual desde PowerShell sin msgbox.
 - [x] T8. Primer pintado desde caché del candidato: si existe preview
-      cacheada del tamaño visible se muestra al instante; si no, la
-      miniatura cacheada; si el hash completo no coincide, se sustituye
-      por la imagen real. (RF-26, RF-28, RF-30, RF-35)
+      cacheada del tamaño visible se muestra al instante; si no, una
+      preview transitoria de 256×256 solicitada a Windows (solo su
+      caché); la miniatura de 64×64 es para la galería (spec 002), no
+      para el visor. Si el hash completo no coincide, se sustituye por
+      la imagen real. (RF-26, RF-28, RF-30)
       Hecho cuando: tests/manual: reapertura con caché pinta la preview
       antes de completar la decodificación, y un mismatch la reemplaza.
 - [x] T9. Generación tras verificar: preview PBGRA8 al tamaño del área
       disponible (o reutilización de una cacheada dentro del +15 % de
       superficie) y miniatura vía API de Windows
       (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`, 64×64: se guarda solo
-      si mide 64×64; si mide menos, transitoria sin caché; si Windows no
-      la tiene, se continúa sin ella). (RF-27, RF-29, RF-31, RF-33, RF-35)
+      si mide 64×64; si mide menos, no se guarda (solo para su caja de
+      la galería); si Windows no la tiene, se continúa sin ella).
+      (RF-27, RF-29, RF-31, RF-33, RF-35)
       Hecho cuando: tests/manual: tras la primera apertura quedan preview
       y (si Windows la tenía) miniatura en caché, y la reapertura las usa.
 - [ ] T10. Fallback de render completo: Direct2D sin DirectComposition

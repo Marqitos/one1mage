@@ -116,9 +116,12 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
   Windows con tamaño 64×64 solo si Windows ya la tiene en su caché, sin
   pedirle que la genere; si la miniatura devuelta mide 64×64, la guardará
   en la caché asociada al hash completo.
-- RF-30: SI no existe vista previa cacheada y sí una miniatura cacheada
-  del candidato, EL SISTEMA la mostrará como primer pintado mientras
-  decodifica la imagen completa.
+- RF-30: SI no existe vista previa cacheada, EL SISTEMA podrá solicitar
+  a Windows una preview transitoria de 256×256 (solo desde su caché, sin
+  pedir que la genere) y mostrarla como primer pintado mientras
+  decodifica la imagen completa. La miniatura de 64×64 no se usa como
+  primer pintado del visor: es para las cajas de la galería de
+  navegación (spec 002).
 - RF-31: SI Windows no proporciona una miniatura para el archivo,
   EL SISTEMA continuará sin ella, sin bloquear la muestra de la imagen.
 - RF-32: CUANDO el hash completo se haya verificado por primera vez,
@@ -134,8 +137,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 - RF-34: CUANDO se pasen varios archivos de imagen como argumento,
   EL SISTEMA usará solo el primero.
 - RF-35: SI la miniatura devuelta por Windows mide menos de 64×64,
-  EL SISTEMA podrá mostrarla como primer pintado mientras decodifica la
-  imagen completa, sin guardarla en la caché.
+  EL SISTEMA podrá mostrarla en su caja de la galería de navegación sin
+  guardarla en la caché.
 - RF-36: CUANDO la decodificación de la imagen original termine,
   EL SISTEMA conservará la imagen completa a su resolución original,
   disponible para mostrarla al 100 % sin volver a leer ni decodificar
@@ -180,7 +183,8 @@ Usuario de Windows que inicia la aplicación pasándole la ruta de una imagen.
 - Cursor sobre el botón de cerrar → RF-18.
 - Sin carpeta de datos escribible o base de datos no disponible → RF-24.
 - Candidato probable con vista previa cacheada → RF-26.
-- Candidato probable sin vista previa pero con miniatura cacheada → RF-30.
+- Sin vista previa cacheada → RF-30 (preview transitoria de 256×256
+  desde la caché de Windows, si está disponible).
 - Hash completo distinto del candidato → RF-28.
 - Windows no proporciona miniatura → RF-31.
 - Miniatura devuelta menor de 64×64 → RF-35 (transitoria, sin caché).

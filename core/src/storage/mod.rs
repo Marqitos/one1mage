@@ -54,10 +54,12 @@ impl WindowsThumbnail {
     }
 }
 
-/// Ask Windows for the cached thumbnail of `path` at 64x64 without
-/// asking it to generate one (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`).
+/// Ask Windows for its cached thumbnail of `path` at the requested
+/// square size (64 for gallery boxes, 256 for a transient first paint)
+/// without asking it to generate one
+/// (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`).
 /// Returns `None` quickly when Windows has no cached thumbnail.
-pub fn request_windows_thumbnail(path: &Path) -> Option<WindowsThumbnail> {
+pub fn request_windows_thumbnail(path: &Path, requested_size: u32) -> Option<WindowsThumbnail> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
@@ -76,7 +78,10 @@ pub fn request_windows_thumbnail(path: &Path) -> Option<WindowsThumbnail> {
         unsafe { SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None) }.ok()?;
     let bitmap = unsafe {
         factory.GetImage(
-            SIZE { cx: 64, cy: 64 },
+            SIZE {
+                cx: requested_size as i32,
+                cy: requested_size as i32,
+            },
             SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY,
         )
     }

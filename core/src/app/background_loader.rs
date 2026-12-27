@@ -104,7 +104,6 @@ impl BackgroundImageLoader {
             let hash64k = SHA256::from_slice(&bytes[..prefix_len]);
             let candidate = service.database().get_by_partial(&file_info, &hash64k);
             let mut sent_first_paint = false;
-            let mut windows_thumbnail = None;
             if let Some(candidate) = &candidate {
                 debug!(
                     "Candidato probable encontrado para '{}': {}",
@@ -115,9 +114,7 @@ impl BackgroundImageLoader {
                 // First paint from cache while the original is decoded
                 // and the full hash is verified (spec 001 RF-26/RF-30).
                 let cache = service.storage().cache();
-                let cached = cache
-                    .cached_preview(&candidate.hash, preview_width, preview_height)
-                    .or_else(|| cache.cached_thumbnail(&candidate.hash));
+                let cached = cache.cached_preview(&candidate.hash, preview_width, preview_height);
                 if let Some(image) = cached {
                     if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
                         return;
@@ -127,11 +124,12 @@ impl BackgroundImageLoader {
             }
 
             if !sent_first_paint {
-                // Transient Windows thumbnail as first paint: shown
-                // even below 64x64, but only saved later if exact
-                // (spec 001 RF-35). Cache-only, so this fails fast.
-                windows_thumbnail = crate::storage::request_windows_thumbnail(&file_info.path());
-                if let Some(thumb) = &windows_thumbnail
+                // Transient 256x256 Windows preview as first paint
+                // while the original is decoded (spec 001 RF-30). The
+                // 64x64 thumbnail is for gallery boxes (spec 002), not
+                // for the main view. Cache-only, so this fails fast.
+                if let Some(thumb) =
+                    crate::storage::request_windows_thumbnail(&file_info.path(), 256)
                     && let Some(image) = thumb.to_rgba_image()
                     && !send_message(&sender, hwnd, LoadMessage::Scaled(image))
                 {
@@ -217,13 +215,10 @@ impl BackgroundImageLoader {
                 }
             }
 
-            let thumbnail_to_save = match windows_thumbnail {
-                Some(thumb) => Some(thumb),
-                None if sent_first_paint => {
-                    crate::storage::request_windows_thumbnail(&file_info.path())
-                }
-                None => None,
-            };
+            // Gallery thumbnail (64x64), requested fresh for saving:
+            // the transient 256x256 preview above is never cached.
+            let thumbnail_to_save =
+                crate::storage::request_windows_thumbnail(&file_info.path(), 64);
             if let Some(thumb) = thumbnail_to_save
                 && thumb.width == 64
                 && thumb.height == 64
