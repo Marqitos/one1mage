@@ -14,7 +14,6 @@ use crate::renderer::Renderer;
 use crate::window::{Window, WindowConfig};
 use image::RgbaImage;
 use log::debug;
-use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::Result;
 
@@ -29,6 +28,12 @@ pub enum DisplayBackend {
     Direct2D,
     /// GDI/GDI+ (software rendering, fallback)
     Gdi,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self::new(DisplayConfig::default())
+    }
 }
 
 /// Display configuration
@@ -55,7 +60,7 @@ impl Default for DisplayConfig {
 /// Handle returned by show_window() for async image loading
 pub struct DisplayHandle {
     window: Window,
-    renderer: Arc<Mutex<Option<Box<dyn Renderer>>>>,
+    renderer: Option<Box<dyn Renderer>>,
     preview_width: u32,
     preview_height: u32,
     image_sender: Option<std::sync::mpsc::Sender<LoadMessage>>,
@@ -72,12 +77,9 @@ impl DisplayHandle {
         self.image_sender.clone()
     }
 
-    /// Set the image to display (can be called from any thread)
-    pub fn set_image(&self, image: RgbaImage) -> Result<()> {
-        // Update the renderer with the new image
-        if let Ok(mut renderer_guard) = self.renderer.lock()
-            && let Some(renderer) = renderer_guard.as_mut()
-        {
+    /// Set the image to display.
+    pub fn set_image(&mut self, image: RgbaImage) -> Result<()> {
+        if let Some(renderer) = self.renderer.as_mut() {
             renderer.update_image(image)?;
         }
         Ok(())
@@ -130,11 +132,6 @@ impl Display {
         }
     }
 
-    /// Create with default configuration
-    pub fn default() -> Self {
-        Self::new(DisplayConfig::default())
-    }
-
     /// Show the preview window without an image, returns a handle for async image loading
     /// and the preview dimensions for loading the appropriate image size.
     pub fn show_window(&mut self) -> Result<DisplayHandle> {
@@ -182,15 +179,12 @@ impl Display {
 
         debug!("Display: Usando backend: {:?}", self.backend_used.unwrap());
 
-        // Wrap renderer in Arc<Mutex> for thread-safe access
-        let renderer = Arc::new(Mutex::new(Some(renderer)));
-
         // Show window
         window.display_image(RgbaImage::new(1, 1))?;
 
         Ok(DisplayHandle {
             window,
-            renderer,
+            renderer: Some(renderer),
             preview_width,
             preview_height,
             image_sender: Some(tx),
@@ -199,7 +193,7 @@ impl Display {
 
     /// Show an image in a window with automatic renderer selection (legacy method)
     pub fn show_image(&mut self, image: RgbaImage) -> Result<()> {
-        let handle = self.show_window()?;
+        let mut handle = self.show_window()?;
         handle.set_image(image)?;
         handle.run()
     }
@@ -360,13 +354,12 @@ mod tests {
             image_receiver: None,
         };
         let window = Window::test_window(HWND::default(), app_window, WindowConfig::default());
-        let renderer: Arc<Mutex<Option<Box<dyn Renderer>>>> = Arc::new(Mutex::new(Some(Box::new(
-            GdiRenderer::new(HWND::default(), 100, 80, 96, RgbaImage::new(1, 1)).unwrap(),
-        ))));
+        let renderer =
+            GdiRenderer::new(HWND::default(), 100, 80, 96, RgbaImage::new(1, 1)).unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
-        let handle = DisplayHandle {
+        let mut handle = DisplayHandle {
             window,
-            renderer,
+            renderer: Some(Box::new(renderer)),
             preview_width: 100,
             preview_height: 80,
             image_sender: Some(sender),

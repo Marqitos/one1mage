@@ -16,7 +16,9 @@ pub use background_loader::LoadMessage;
 use crate::ImageDatabase;
 use crate::app::app_config::{AppConfig, ConfigPath};
 use crate::app::resource_manager::ResourceManager;
+#[cfg(test)]
 use crate::files::FolderListing;
+#[cfg(test)]
 use crate::models::image_info::ImageInfo;
 use crate::storage::AppStoragePaths;
 use crate::storage::file_system::FileStoragePaths;
@@ -158,6 +160,7 @@ impl AppService {
 }
 
 /// Print image information to console
+#[cfg(test)]
 fn print_image_info(
     info: &ImageInfo,
     folder_images: &FolderListing,
