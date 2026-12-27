@@ -35,7 +35,7 @@
       (RF-7, RF-8, RF-11, RF-12, RF-25)
       Hecho cuando: comprobación manual registrada (abrir corrupta y
       redimensionar durante la carga no bloquean ni deforman).
-- [ ] T7. Msgboxes previos a la ventana: ruta inexistente/no-archivo y
+- [x] T7. Msgboxes previos a la ventana: ruta inexistente/no-archivo y
       sin-argumento (con detalle de uso por consola, sin la ruta
       hardcodeada actual); al cerrarlos la app termina.
       (RF-10, RF-13, RF-14, RF-34)

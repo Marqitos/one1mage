@@ -89,6 +89,11 @@ impl DisplayHandle {
         Ok(())
     }
 
+    /// Show the invalid-format status text in the window.
+    pub fn show_invalid_format(&mut self) -> Result<()> {
+        self.window.show_invalid_format()
+    }
+
     /// Send image from background thread (posts WM_IMAGE_LOADED message)
     pub fn send_image(&self, message: LoadMessage) -> Result<()> {
         if let Some(sender) = &self.image_sender {

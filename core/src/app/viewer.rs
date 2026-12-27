@@ -1,4 +1,5 @@
 use crate::FileInfo;
+use crate::MimeType;
 use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
 use crate::app::background_loader::BackgroundImageLoader;
@@ -24,6 +25,13 @@ impl Viewer {
     }
 }
 
+fn existing_file_with_unsupported_extension(path: &PathBuf) -> bool {
+    std::fs::metadata(path)
+        .map(|metadata| metadata.is_file())
+        .unwrap_or(false)
+        && MimeType::image_mime_type_for_extension(path).is_none()
+}
+
 impl AppRunner for Viewer {
     fn config(&self) -> &AppConfig {
         &self.config
@@ -35,10 +43,21 @@ impl AppRunner for Viewer {
     fn run(&self) -> Result<(), Box<dyn Error>> {
         // Get folder info first
         // - doesn't need database
-        let file_info = FileInfo::from_path(&self.path).map_err(|error| {
-            error!("no se pudo inspeccionar '{}': {error}", self.path.display());
-            error
-        })?;
+        let file_info = match FileInfo::from_path(&self.path) {
+            Ok(file_info) => file_info,
+            Err(_) if existing_file_with_unsupported_extension(&self.path) => {
+                // Unsupported extension: the window is already the place
+                // to explain it (spec 001 RF-11), not a pre-window msgbox.
+                let mut display = Display::default();
+                let mut handle = display.show_window()?;
+                handle.show_invalid_format()?;
+                return handle.run().map_err(|e| Box::from(e) as Box<dyn Error>);
+            }
+            Err(error) => {
+                error!("no se pudo inspeccionar '{}': {error}", self.path.display());
+                return Err(Box::from(error));
+            }
+        };
 
         // Show window using Display (without image initially)
         // - UI appears immediately!
@@ -98,5 +117,20 @@ mod tests {
         );
 
         assert!(viewer.run().is_err());
+    }
+
+    #[test]
+    fn unsupported_extension_detection_requires_an_existing_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let gif = temp_dir.path().join("image.gif");
+        let jpg = temp_dir.path().join("image.jpg");
+        std::fs::write(&gif, b"GIF89a").unwrap();
+        std::fs::write(&jpg, b"jpeg").unwrap();
+
+        assert!(existing_file_with_unsupported_extension(&gif));
+        assert!(!existing_file_with_unsupported_extension(&jpg));
+        assert!(!existing_file_with_unsupported_extension(&PathBuf::from(
+            r"C:\missing.gif"
+        )));
     }
 }

@@ -98,6 +98,11 @@ impl Window {
         Ok(())
     }
 
+    /// Show the invalid-format status text in the window
+    pub fn show_invalid_format(&mut self) -> Result<()> {
+        self.app_window.show_invalid_format()
+    }
+
     /// Run the message loop
     pub fn run(self) -> Result<()> {
         run_message_loop(self.hwnd, self.app_window)
