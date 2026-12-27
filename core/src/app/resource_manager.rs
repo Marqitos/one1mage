@@ -17,12 +17,12 @@ impl ResourceManager {
     ///
     /// : ResourceManager
     pub fn new(lang: &str) -> Self {
-        let fallback = load_lang(EN_JSON);
+        let fallback = load_lang(ES_JSON);
 
         let (current, lang) = match lang {
             "es" => (load_lang(ES_JSON), "es".to_string()),
             "en" => (load_lang(EN_JSON), "en".to_string()),
-            _ => (fallback.clone(), "en".to_string()),
+            _ => (fallback.clone(), "es".to_string()),
         };
 
         Self {
@@ -92,8 +92,8 @@ mod tests {
         );
 
         let fallback = ResourceManager::new("fr");
-        assert_eq!(fallback.lang(), "en");
-        assert_eq!(fallback.text("display_name"), "English");
+        assert_eq!(fallback.lang(), "es");
+        assert_eq!(fallback.text("display_name"), "Español");
     }
 
     #[test]

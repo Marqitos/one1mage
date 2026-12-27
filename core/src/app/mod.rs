@@ -277,7 +277,7 @@ mod tests {
     fn app_config_default() {
         let config = AppConfig::default();
         assert!(config.should_create_storage());
-        assert_eq!(config.lang(), "en");
+        assert_eq!(config.lang(), "es");
     }
 
     #[test]

@@ -283,6 +283,6 @@ mod tests {
         let app = parse(&mut iter);
 
         assert_eq!(app.program(), &OsString::from("1mageViewer"));
-        assert_eq!(app.config().lang(), "en");
+        assert_eq!(app.config().lang(), "es");
     }
 }

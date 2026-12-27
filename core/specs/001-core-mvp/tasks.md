@@ -89,8 +89,9 @@
         WIC actual y ~27,9× más rápida que `load_image` actual.
         Frente al baseline registrado en el plan (`237 ms` de
         decode+hash secuencial), la caché es ~35× más rápida.
-- [ ] T12. Validación final: checklist RF a RF (1–35) con su test o
+- [x] T12. Validación final: checklist RF a RF (1–37) con su test o
       comprobación manual, `cargo test` + clippy + fmt en verde y demo
       manual (válida, inexistente, formato inválido, sin argumento).
       (Todos)
       Hecho cuando: cada RF tiene evidencia registrada y la demo OK.
+      Evidencia registrada en `validacion.md`.
