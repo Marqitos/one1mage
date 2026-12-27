@@ -6,7 +6,7 @@
       (RF-26, RF-32)
       Hecho cuando: tests de migración (datos v2 conservados) y de lookup
       por candidato en verde.
-- [ ] T2. Ruta sin carpeta: resolver nombres relativos contra el
+- [x] T2. Ruta sin carpeta: resolver nombres relativos contra el
       directorio actual en `FileInfo::from_path` (sin `unwrap()` sobre el
       padre vacío). (RF-23)
       Hecho cuando: test con nombre de archivo a secas en verde, sin panic.

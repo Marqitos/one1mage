@@ -74,19 +74,41 @@ impl FileInfo {
     /// Valida que la ruta apunte a un archivo existente y que tenga una extensión
     /// de imagen soportada (.jpg, .jpeg, .jpe, .jfif, .png).
     pub fn from_path(path: &Path) -> io::Result<FileInfo> {
-        let metadata = fs::metadata(path)?;
+        let resolved_path = if path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .is_none()
+        {
+            std::env::current_dir()?.join(path)
+        } else {
+            path.to_path_buf()
+        };
+        let metadata = fs::metadata(&resolved_path)?;
         if !metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "la ruta no apunta a un archivo",
             ));
         }
-        let folder = path
+        let folder = resolved_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap();
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "la ruta no tiene una carpeta contenedora",
+                )
+            })?;
         let folder_info = FolderInfo::from_path(folder)?;
-        let file_name: OsString = path.file_name().unwrap().to_os_string();
+        let file_name: OsString = resolved_path
+            .file_name()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "la ruta no tiene un nombre de archivo",
+                )
+            })?
+            .to_os_string();
         folder_info.get_file(&file_name)
     }
 
@@ -411,7 +433,7 @@ mod tests {
     use crate::shell::explorer::ShellFolder;
     use std::ffi::OsString;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     impl FileInfo {
         pub fn sample_file(folder: &str, name: &str) -> FileInfo {
@@ -472,6 +494,23 @@ mod tests {
         fs::write(&unsupported, b"not an image").unwrap();
         let folder = FolderInfo::from_path(temp_dir.path()).unwrap();
         assert!(folder.get_file(&OsString::from("image.gif")).is_err());
+    }
+
+    #[test]
+    fn file_info_resolves_a_bare_filename_against_current_directory() {
+        let current_dir = std::env::current_dir().unwrap();
+        let temp_file = tempfile::Builder::new()
+            .prefix("one1mage-bare")
+            .suffix(".jpg")
+            .tempfile_in(&current_dir)
+            .unwrap();
+        let file_name = temp_file.path().file_name().unwrap();
+
+        let file = FileInfo::from_path(Path::new(file_name)).unwrap();
+
+        assert_eq!(file.name(), file_name);
+        assert_eq!(file.folder().path(), current_dir);
+        assert_eq!(file.path(), temp_file.path());
     }
 
     #[test]
