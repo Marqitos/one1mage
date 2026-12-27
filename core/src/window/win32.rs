@@ -5,6 +5,7 @@
 
 use crate::app::LoadMessage;
 use crate::renderer::d2d::Direct2DRenderer;
+use crate::window::message_loop::post_quit_message;
 use crate::window::{cursor, hit_test};
 
 use std::ffi::c_void;
@@ -20,11 +21,11 @@ use windows::{
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
                 GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT, PostMessageW,
-                PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, SWP_NOACTIVATE,
-                SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE,
-                WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
-                WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+                RegisterClassW, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_DESTROY,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE,
+                WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_USER,
+                WNDCLASSW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -103,9 +104,7 @@ impl AppWindow {
         if self.failure.is_none() {
             self.failure = Some(error.to_string());
         }
-        unsafe {
-            PostQuitMessage(1);
-        }
+        post_quit_message(1);
     }
 }
 
@@ -114,7 +113,7 @@ pub fn create_window(
     config: &super::WindowConfig,
     image: image::RgbaImage,
     image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
-) -> windows::core::Result<(HWND, AppWindow)> {
+) -> windows::core::Result<(HWND, Box<AppWindow>)> {
     unsafe {
         let module = GetModuleHandleW(None)?;
         let instance = HINSTANCE(module.0);
@@ -175,7 +174,7 @@ pub fn create_window(
         let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
         state.update_size(hwnd)?;
 
-        Ok((hwnd, *state))
+        Ok((hwnd, state))
     }
 }
 
@@ -342,7 +341,7 @@ unsafe extern "system" fn window_proc(
                 LRESULT(0)
             }
             WM_DESTROY => {
-                PostQuitMessage(0);
+                post_quit_message(0);
                 LRESULT(0)
             }
             WM_NCDESTROY => {

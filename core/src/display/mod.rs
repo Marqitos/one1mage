@@ -142,9 +142,6 @@ impl Display {
         // Create a channel for background image loading
         let (tx, rx) = std::sync::mpsc::channel();
 
-        // Initialize DPI awareness
-        crate::window::dpi::init_per_monitor_dpi_awareness_v2()?;
-
         // Create window first (without image) with the receiver
         let mut window = Window::new_with_receiver(self.config.window.clone(), Some(rx))?;
 

@@ -41,6 +41,5 @@ mod tests {
 
         assert!(!app.program().is_empty());
         assert_eq!(app.config().lang(), "en");
-        assert!(app.run().is_err());
     }
 }

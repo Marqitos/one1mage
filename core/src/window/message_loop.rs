@@ -3,6 +3,7 @@
 //! Provides the standard Windows message loop with proper
 /// error handling and cleanup.
 use crate::window::AppWindow;
+use log::debug;
 use std::io;
 use windows::{
     Win32::{
@@ -18,13 +19,17 @@ use windows::{
 ///
 /// Returns Ok(()) on normal exit, Err with failure message if the window
 /// recorded a failure, or Err with Windows error if GetMessage fails.
-pub fn run_message_loop(_hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
+pub fn run_message_loop(_hwnd: HWND, mut app_window: Box<AppWindow>) -> Result<()> {
     let mut message = MSG::default();
 
     loop {
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
         match result.0 {
             0 => {
+                debug!(
+                    "Bucle de mensajes: WM_QUIT recibido (código de salida: {})",
+                    message.wParam.0
+                );
                 return if let Some(error) = app_window.failure.take() {
                     Err(io::Error::other(error).into())
                 } else {
@@ -42,6 +47,7 @@ pub fn run_message_loop(_hwnd: HWND, mut app_window: AppWindow) -> Result<()> {
 
 /// Post a quit message to the message loop
 pub fn post_quit_message(exit_code: i32) {
+    debug!("Bucle de mensajes: enviando WM_QUIT (código de salida: {exit_code})");
     unsafe {
         PostQuitMessage(exit_code);
     }
@@ -75,6 +81,6 @@ mod tests {
             image_receiver: None,
         };
 
-        assert!(run_message_loop(HWND::default(), app_window).is_ok());
+        assert!(run_message_loop(HWND::default(), Box::new(app_window)).is_ok());
     }
 }

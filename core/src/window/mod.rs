@@ -50,7 +50,7 @@ impl Default for WindowConfig {
 /// High-level window wrapper
 pub struct Window {
     hwnd: HWND,
-    app_window: AppWindow,
+    app_window: Box<AppWindow>,
     config: WindowConfig,
 }
 
@@ -117,7 +117,7 @@ impl Window {
     pub(crate) fn test_window(hwnd: HWND, app_window: AppWindow, config: WindowConfig) -> Self {
         Self {
             hwnd,
-            app_window,
+            app_window: Box::new(app_window),
             config,
         }
     }
@@ -156,7 +156,7 @@ mod tests {
         let config = WindowConfig::default();
         let mut window = Window {
             hwnd: HWND::default(),
-            app_window: app_window(),
+            app_window: Box::new(app_window()),
             config: config.clone(),
         };
 
