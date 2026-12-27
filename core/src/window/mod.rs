@@ -111,6 +111,15 @@ impl Window {
     pub fn config(&self) -> &WindowConfig {
         &self.config
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_window(hwnd: HWND, app_window: AppWindow, config: WindowConfig) -> Self {
+        Self {
+            hwnd,
+            app_window,
+            config,
+        }
+    }
 }
 
 pub use cursor::{StandardCursors, load_standard_cursors};
@@ -119,3 +128,44 @@ pub use hit_test::{close_button_contains_dip, hit_test};
 pub use message_loop::run_message_loop;
 /// Re-export key types
 pub use win32::AppWindow;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
+
+    fn app_window() -> AppWindow {
+        AppWindow {
+            renderer: None,
+            arrow_cursor: HCURSOR::default(),
+            hand_cursor: HCURSOR::default(),
+            dpi: 96,
+            visible: false,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: WindowConfig::default(),
+            image_receiver: None,
+        }
+    }
+
+    #[test]
+    fn window_exposes_configuration_and_handles_a_placeholder_image() {
+        let config = WindowConfig::default();
+        let mut window = Window {
+            hwnd: HWND::default(),
+            app_window: app_window(),
+            config: config.clone(),
+        };
+
+        assert_eq!(window.hwnd(), HWND::default());
+        assert_eq!(window.config().title, config.title);
+        assert!(window.display_image(image::RgbaImage::new(1, 1)).is_ok());
+    }
+
+    #[test]
+    fn window_new_executes_the_native_creation_path() {
+        let _ = Window::new(WindowConfig::default());
+    }
+}

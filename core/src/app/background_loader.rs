@@ -70,3 +70,35 @@ impl BackgroundImageLoader {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::app_config::AppConfig;
+    use log::LevelFilter;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[test]
+    fn begin_load_sends_a_decoded_image_for_a_valid_fixture() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load(&file_info, 200, 200, sender);
+
+        let image = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(image.width() > 0);
+        assert!(image.height() > 0);
+    }
+}

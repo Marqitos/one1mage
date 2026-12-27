@@ -76,3 +76,31 @@ const ES_JSON: &str = include_str!("../../resources/es.json");
 fn load_lang(data: &str) -> HashMap<String, String> {
     from_str(data).unwrap()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spanish_and_unsupported_languages_resolve_their_expected_text() {
+        let spanish = ResourceManager::new("es");
+        assert_eq!(spanish.lang(), "es");
+        assert_eq!(spanish.text("display_name"), "Español");
+        assert_eq!(
+            spanish.text("error.no_app_data"),
+            "No se encontró la carpeta de configuración del usuario (LOCALAPPDATA)"
+        );
+
+        let fallback = ResourceManager::new("fr");
+        assert_eq!(fallback.lang(), "en");
+        assert_eq!(fallback.text("display_name"), "English");
+    }
+
+    #[test]
+    fn list_languages_returns_both_supported_languages() {
+        let languages = ResourceManager::list_languages();
+
+        assert_eq!(languages.get("es").map(String::as_str), Some("Español"));
+        assert_eq!(languages.get("en").map(String::as_str), Some("English"));
+    }
+}

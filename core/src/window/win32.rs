@@ -220,6 +220,7 @@ unsafe extern "system" fn window_proc(
                     DefWindowProcW(hwnd, message, wparam, lparam)
                 }
             }
+
             WM_SIZE => {
                 if wparam.0 as u32 != SIZE_MINIMIZED
                     && let Err(error) = (&mut *state_ptr).update_size(hwnd)
@@ -239,6 +240,7 @@ unsafe extern "system" fn window_proc(
                         state.record_failure(error);
                     }
                 }
+
                 let cursor = if hovered {
                     state.hand_cursor
                 } else {
@@ -258,6 +260,7 @@ unsafe extern "system" fn window_proc(
                         state.tracking_mouse_leave = true;
                     }
                 }
+
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
@@ -271,6 +274,7 @@ unsafe extern "system" fn window_proc(
                         state.record_failure(error);
                     }
                 }
+
                 LRESULT(0)
             }
             WM_SETCURSOR
@@ -327,6 +331,57 @@ unsafe extern "system" fn window_proc(
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window::WindowConfig;
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, HCURSOR};
+
+    fn app_window() -> AppWindow {
+        AppWindow {
+            renderer: None,
+            arrow_cursor: HCURSOR::default(),
+            hand_cursor: HCURSOR::default(),
+            dpi: 96,
+            visible: false,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: WindowConfig::default(),
+            image_receiver: None,
+        }
+    }
+
+    #[test]
+    fn client_size_and_update_size_return_errors_for_an_invalid_hwnd() {
+        assert!(client_size(HWND::default()).is_err());
+        let mut state = app_window();
+        assert!(state.update_size(HWND::default()).is_err());
+    }
+
+    #[test]
+    fn app_window_records_failures_and_reports_sizes() {
+        let mut state = app_window();
+        state.visible = true;
+        state.record_failure("test failure");
+        state.report_size(800, 600);
+
+        assert_eq!(state.failure.as_deref(), Some("test failure"));
+        assert_eq!(state.last_reported_size, Some((800, 600, 96)));
+    }
+
+    #[test]
+    fn create_window_executes_the_native_creation_path() {
+        let result = create_window(&WindowConfig::default(), image::RgbaImage::new(1, 1), None);
+        if let Ok((hwnd, _)) = result {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
 }

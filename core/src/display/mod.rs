@@ -291,6 +291,9 @@ impl Renderer for GdiRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::AppWindow;
+    use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 
     #[test]
     fn display_config_default() {
@@ -307,5 +310,74 @@ mod tests {
         let _ = DisplayBackend::Direct2DComposition;
         let _ = DisplayBackend::Direct2D;
         let _ = DisplayBackend::Gdi;
+    }
+
+    #[test]
+    fn gdi_renderer_updates_resizes_and_renders() {
+        let mut renderer =
+            GdiRenderer::new(HWND::default(), 100, 80, 96, RgbaImage::new(2, 2)).unwrap();
+
+        renderer.resize(120, 90, 144).unwrap();
+        renderer.update_image(RgbaImage::new(3, 3)).unwrap();
+        renderer.render().unwrap();
+
+        assert_eq!(renderer.size(), (120, 90));
+        assert_eq!(renderer.dpi(), 144);
+    }
+
+    #[test]
+    fn display_reports_the_selected_backend_state() {
+        let mut display = Display::default();
+
+        assert_eq!(display.backend_used(), None);
+        assert!(!display.is_hardware_accelerated());
+        assert_eq!(
+            display.config.preferred_backend,
+            DisplayBackend::Direct2DComposition
+        );
+
+        display.backend_used = Some(DisplayBackend::Direct2D);
+        assert!(display.is_hardware_accelerated());
+        display.backend_used = Some(DisplayBackend::Gdi);
+        assert!(!display.is_hardware_accelerated());
+    }
+
+    #[test]
+    #[allow(clippy::arc_with_non_send_sync)]
+    fn display_handle_updates_and_sends_images() {
+        let app_window = AppWindow {
+            renderer: None,
+            arrow_cursor: HCURSOR::default(),
+            hand_cursor: HCURSOR::default(),
+            dpi: 96,
+            visible: false,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: WindowConfig::default(),
+            image_receiver: None,
+        };
+        let window = Window::test_window(HWND::default(), app_window, WindowConfig::default());
+        let renderer: Arc<Mutex<Option<Box<dyn Renderer>>>> = Arc::new(Mutex::new(Some(Box::new(
+            GdiRenderer::new(HWND::default(), 100, 80, 96, RgbaImage::new(1, 1)).unwrap(),
+        ))));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = DisplayHandle {
+            window,
+            renderer,
+            preview_width: 100,
+            preview_height: 80,
+            image_sender: Some(sender),
+        };
+
+        assert_eq!(handle.preview_dimensions(), (100, 80));
+        assert!(handle.image_sender().is_some());
+        handle.set_image(RgbaImage::new(2, 2)).unwrap();
+        handle.send_image(RgbaImage::new(3, 3)).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.dimensions(), (3, 3));
+        drop(receiver);
+        assert!(handle.send_image(RgbaImage::new(4, 4)).is_err());
     }
 }

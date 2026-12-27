@@ -49,3 +49,18 @@ impl AppStoragePaths for NullStoragePaths {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn null_storage_returns_an_in_memory_database_and_no_data_dir() {
+        let storage = NullStoragePaths::new();
+
+        assert!(storage.database().as_any().is::<InMemoryImageDatabase>());
+        assert!(storage.cache().path().as_os_str().is_empty());
+        assert_eq!(storage.data_dir(), None);
+        assert_eq!(format!("{storage}"), "NullStoragePaths");
+    }
+}

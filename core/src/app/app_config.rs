@@ -103,3 +103,38 @@ impl Default for ConfigPath {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use log::LevelFilter;
+
+    #[test]
+    fn custom_storage_config_preserves_all_values() {
+        let config = AppConfig::with_custom_storage(
+            false,
+            "es".to_string(),
+            LevelFilter::Debug,
+            PathBuf::from(r"C:\One1mageData"),
+        );
+
+        assert!(!config.should_create_storage());
+        assert_eq!(config.lang(), "es");
+        assert_eq!(config.log_level(), &LevelFilter::Debug);
+        assert_eq!(
+            config.storage_path().custom(),
+            Some(Path::new(r"C:\One1mageData"))
+        );
+        assert!(!config.storage_path().local_user());
+        assert!(!config.storage_path().machine());
+    }
+
+    #[test]
+    fn default_config_path_uses_local_and_machine_storage() {
+        let path = ConfigPath::default();
+
+        assert!(path.local_user());
+        assert!(path.machine());
+        assert_eq!(path.custom(), None);
+    }
+}

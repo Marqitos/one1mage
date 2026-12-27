@@ -104,3 +104,42 @@ impl Cache {
         image::RgbaImage::new(preview_width.max(1), preview_height.max(1))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FileInfo;
+    use crate::models::image_info::ImageInfo;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn cache_paths_and_preview_generation_work() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file = FileInfo::from_path(&fixture).unwrap();
+        let bytes = fs::read(&fixture).unwrap();
+        let info = ImageInfo::from_file_n_data(file, &bytes).unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = Cache(temp_dir.path().join("cache"));
+
+        assert_eq!(
+            Cache::thumbnail_path(cache.path(), &info.hash),
+            cache
+                .path()
+                .join(info.hash.first())
+                .join("thumb")
+                .join(info.hash.last())
+        );
+        assert!(cache.thumbnail(&info.hash).is_none());
+
+        let preview = cache.preview(&info, 200, 200, None);
+        assert!(preview.width() <= 200);
+        assert!(preview.height() <= 200);
+        assert_eq!(
+            cache.preview(&info, 200, 200, None).dimensions(),
+            preview.dimensions()
+        );
+    }
+}

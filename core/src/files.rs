@@ -407,9 +407,10 @@ impl FolderListing {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::{FileInfo, FolderInfo};
+    use crate::files::{FileInfo, FolderInfo, FolderListing};
     use crate::shell::explorer::ShellFolder;
     use std::ffi::OsString;
+    use std::fs;
     use std::path::PathBuf;
 
     impl FileInfo {
@@ -441,5 +442,79 @@ mod tests {
                 path: ShellFolder::new(PathBuf::from(folder)),
             }
         }
+    }
+
+    #[test]
+    fn file_and_folder_info_read_supported_paths() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file = FileInfo::from_path(&fixture).unwrap();
+        let folder = FolderInfo::from_path(file.folder().path()).unwrap();
+        let found = folder.get_file(&file.name().to_os_string()).unwrap();
+
+        assert_eq!(file.path(), fixture);
+        assert_eq!(file.name(), found.name());
+        assert_eq!(file.expected_mime_type(), "image/jpeg");
+        assert_eq!(folder.path(), file.folder().path());
+        assert_eq!(folder.canonical_name(), file.folder().canonical_name());
+        assert!(file.load_image().unwrap().0.width() > 0);
+    }
+
+    #[test]
+    fn file_and_folder_info_reject_missing_and_unsupported_paths() {
+        let missing = PathBuf::from(r"C:\missing-one1mage-file.jpg");
+        assert!(FileInfo::from_path(&missing).is_err());
+        assert!(FolderInfo::from_path(&missing).is_err());
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let unsupported = temp_dir.path().join("image.gif");
+        fs::write(&unsupported, b"not an image").unwrap();
+        let folder = FolderInfo::from_path(temp_dir.path()).unwrap();
+        assert!(folder.get_file(&OsString::from("image.gif")).is_err());
+    }
+
+    #[test]
+    fn folder_listing_collects_and_orders_supported_files() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let copied = temp_dir.path().join("one.jpg");
+        fs::copy(&fixture, &copied).unwrap();
+        fs::write(temp_dir.path().join("ignored.gif"), b"ignored").unwrap();
+
+        let folder = FolderInfo::from_path(temp_dir.path()).unwrap();
+        let files = folder.collect_supported_files().unwrap();
+        assert_eq!(files.len(), 1);
+
+        let listing = FolderListing::from_path(&copied).unwrap();
+        assert_eq!(listing.files().count(), 1);
+        assert_eq!(listing.current_index(), &Some(0));
+        assert_eq!(listing.folder().path(), temp_dir.path());
+
+        let directory_listing = FolderListing::from_path(temp_dir.path()).unwrap();
+        assert_eq!(directory_listing.files().count(), 1);
+        assert_eq!(directory_listing.current_index(), &Some(0));
+    }
+
+    #[test]
+    fn file_sort_uses_natural_name_order_and_finds_the_selected_file() {
+        let mut files = vec![
+            FileInfo::sample_file(r"c:\images", "image10.jpg"),
+            FileInfo::sample_file(r"c:\images", "image2.jpg"),
+            FileInfo::sample_file(r"c:\images", "image1.jpg"),
+        ];
+
+        let index = FileInfo::sort(
+            &mut files,
+            None,
+            Some(FileInfo::sample_file(r"c:\images", "image2.jpg")),
+        );
+
+        assert_eq!(index, Some(1));
+        assert_eq!(files[0].name(), OsString::from("image1.jpg"));
+        assert_eq!(files[1].name(), OsString::from("image2.jpg"));
+        assert_eq!(files[2].name(), OsString::from("image10.jpg"));
     }
 }

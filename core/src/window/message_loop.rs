@@ -50,10 +50,31 @@ pub fn post_quit_message(exit_code: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 
     #[test]
     fn post_quit_message_compiles() {
         // Just verify the function compiles
         post_quit_message(0);
+    }
+
+    #[test]
+    fn run_message_loop_returns_after_a_quit_message() {
+        post_quit_message(0);
+        let app_window = AppWindow {
+            renderer: None,
+            arrow_cursor: HCURSOR::default(),
+            hand_cursor: HCURSOR::default(),
+            dpi: 96,
+            visible: true,
+            close_button_hovered: false,
+            tracking_mouse_leave: false,
+            last_reported_size: None,
+            failure: None,
+            config: crate::window::WindowConfig::default(),
+            image_receiver: None,
+        };
+
+        assert!(run_message_loop(HWND::default(), app_window).is_ok());
     }
 }

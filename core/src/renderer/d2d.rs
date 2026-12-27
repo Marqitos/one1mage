@@ -550,4 +550,19 @@ mod tests {
             [32, 64, 128, 128, 0, 0, 0, 0]
         );
     }
+
+    #[test]
+    fn image_destination_rect_rejects_invalid_dimensions_and_too_small_areas() {
+        assert!(image_destination_rect(100.0, 100.0, 0, 10).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 0).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 10).is_none());
+    }
+
+    #[test]
+    fn direct2d_new_returns_an_error_for_an_invalid_hwnd() {
+        let result =
+            Direct2DRenderer::new(HWND::default(), 100, 80, 96, image::RgbaImage::new(1, 1));
+
+        assert!(result.is_err());
+    }
 }

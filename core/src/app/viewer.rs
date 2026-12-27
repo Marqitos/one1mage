@@ -63,3 +63,34 @@ impl AppRunner for Viewer {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use log::LevelFilter;
+
+    #[test]
+    fn viewer_exposes_config_and_program() {
+        let config = AppConfig::new(false, "es".to_string(), LevelFilter::Off);
+        let viewer = Viewer::new(
+            OsString::from("1mageViewer"),
+            config,
+            PathBuf::from(r"C:\missing.jpg"),
+        );
+
+        assert_eq!(viewer.program(), &OsString::from("1mageViewer"));
+        assert_eq!(viewer.config().lang(), "es");
+    }
+
+    #[test]
+    fn viewer_run_returns_error_when_the_path_does_not_exist() {
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let viewer = Viewer::new(
+            OsString::from("1mageViewer"),
+            config,
+            PathBuf::from(r"C:\definitely-missing-one1mage.jpg"),
+        );
+
+        assert!(viewer.run().is_err());
+    }
+}

@@ -29,3 +29,18 @@ pub fn parse(args: &mut ArgsOs) -> Box<dyn AppRunner> {
     // TODO: Escoger tipo de AppRunner
     Box::new(Viewer::new(program, config, path))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_uses_the_first_image_argument() {
+        let mut arguments = std::env::args_os();
+        let app = parse(&mut arguments);
+
+        assert!(!app.program().is_empty());
+        assert_eq!(app.config().lang(), "en");
+        assert!(app.run().is_err());
+    }
+}

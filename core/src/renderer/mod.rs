@@ -115,3 +115,30 @@ impl RendererFactory {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_config_and_feature_levels_are_exposed() {
+        let config = RendererConfig::default();
+        assert!(config.use_composition);
+        assert_eq!(config.buffer_count, 2);
+        assert_eq!(D3DFeatureLevel::Level11_0.to_raw(), D3D_FEATURE_LEVEL_11_0);
+        assert_eq!(D3DFeatureLevel::Level10_1.to_raw(), D3D_FEATURE_LEVEL_10_1);
+        assert_eq!(D3DFeatureLevel::Level10_0.to_raw(), D3D_FEATURE_LEVEL_10_0);
+    }
+
+    #[test]
+    fn renderer_factory_returns_an_error_for_an_invalid_hwnd() {
+        let image = image::RgbaImage::new(1, 1);
+        assert!(
+            RendererFactory::try_create_direct2d(HWND::default(), 100, 80, 96, image.clone())
+                .is_err()
+        );
+        assert!(
+            RendererFactory::create_with_fallback(HWND::default(), 100, 80, 96, image).is_err()
+        );
+    }
+}

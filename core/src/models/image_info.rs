@@ -62,3 +62,37 @@ impl ImageInfo {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn from_file_n_data_reads_dimensions_hash_and_mime_type() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file = FileInfo::from_path(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+
+        let info = ImageInfo::from_file_n_data(file, &bytes).unwrap();
+
+        assert_eq!(info.mime_type, "image/jpeg");
+        assert!(info.width > 0);
+        assert!(info.height > 0);
+        assert!(info.hash64k.is_some());
+    }
+
+    #[test]
+    fn from_file_n_data_rejects_corrupt_content() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file = FileInfo::from_path(&path).unwrap();
+        let bytes = vec![0, 1, 2, 3];
+
+        assert!(ImageInfo::from_file_n_data(file, &bytes).is_err());
+    }
+}

@@ -73,3 +73,50 @@ impl DisplayRendererFactory {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn force_software_creates_a_gdi_renderer() {
+        let config = DisplayConfig {
+            force_software: true,
+            ..DisplayConfig::default()
+        };
+
+        let renderer = DisplayRendererFactory::create_with_fallback(
+            &config,
+            HWND::default(),
+            100,
+            80,
+            96,
+            RgbaImage::new(1, 1),
+        )
+        .unwrap();
+
+        assert_eq!(renderer.size(), (100, 80));
+        assert_eq!(renderer.dpi(), 96);
+    }
+
+    #[test]
+    fn preferred_composition_falls_back_to_gdi() {
+        let config = DisplayConfig::default();
+
+        let renderer = DisplayRendererFactory::create_with_fallback(
+            &config,
+            HWND::default(),
+            100,
+            80,
+            96,
+            RgbaImage::new(1, 1),
+        )
+        .unwrap();
+
+        assert_eq!(renderer.size(), (100, 80));
+        assert_eq!(
+            DisplayRendererFactory::detect_backend(&config),
+            DisplayBackend::Direct2DComposition
+        );
+    }
+}

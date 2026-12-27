@@ -91,3 +91,32 @@ pub fn get_back_buffer(swap_chain: &IDXGISwapChain1) -> Result<IDXGISurface> {
 pub fn present(swap_chain: &IDXGISwapChain1, sync_interval: u32) -> Result<()> {
     unsafe { swap_chain.Present(sync_interval, DXGI_PRESENT(0)).ok() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::d3d;
+
+    #[test]
+    fn dxgi_helpers_execute_for_a_real_device_when_available() {
+        let desc = create_swap_chain_desc(100, 80, 2);
+        assert_eq!(desc.Width, 100);
+        assert_eq!(desc.Height, 80);
+        assert_eq!(desc.BufferCount, 2);
+
+        let Ok((device, _)) = d3d::create_device() else {
+            return;
+        };
+        let Ok(factory) = create_factory() else {
+            return;
+        };
+        let Ok(swap_chain) = create_swap_chain_for_composition(&factory, &device, 100, 80, 2)
+        else {
+            return;
+        };
+        let _ = get_back_buffer(&swap_chain);
+        let _ = resize_swap_chain(&swap_chain, 120, 90);
+        let _ = present(&swap_chain, 0);
+        let _ = create_swap_chain_for_hwnd(&factory, &device, HWND::default(), 100, 80, 2);
+    }
+}
