@@ -44,8 +44,8 @@ plano—. Lectura del archivo en dos fases dentro de una sola pasada
    la identidad (nueva o confirmada): se guarda la asociación
    `(tamaño, hash64K, formato)` → hash completo/dimensiones (RF-32), se
    genera la vista previa al tamaño del área disponible en
-   `cache/<hash>/<W>x<H>/<resto>.bgra` (PBGRA8 crudo; las dimensiones van
-   en el nombre) o se reutiliza una cacheada que la cubra sin superar su
+   `cache/<2 primeros del hash>/<W>x<H>/<resto del hash>.bgra` (PBGRA8
+   crudo; las dimensiones van en el directorio) o se reutiliza una cacheada que la cubra sin superar su
    superficie en más del 15 % (RF-27/RF-33), y se solicita la miniatura
    a la API de Windows (`IShellItemImageFactory`, 64×64, flags
    `SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`: solo si ya está en la
@@ -87,7 +87,8 @@ mensaje de formato inválido y la UI muestra el texto correspondiente
   DirectComposition» debe crear un renderer sin composición real (hoy
   repite la misma llamada que el paso con composición).
 - `src/storage/mod.rs` — generación y carga de la preview como PBGRA8
-  crudo (`preview/<W>x<H>.bgra`, dimensiones en el nombre de archivo)
+  crudo (`<shard>/<W>x<H>/<resto del hash>.bgra`, dimensiones en el
+  directorio)
   reutilizando el escalado WIC en vez de reabrir el original, búsqueda de
   preview reutilizable dentro del margen del 15 % (RF-33), y miniatura
   solicitada a la API de Windows (`IShellItemImageFactory`, 64×64),

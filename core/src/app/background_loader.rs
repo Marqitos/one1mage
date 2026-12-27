@@ -103,12 +103,24 @@ impl BackgroundImageLoader {
             };
             let hash64k = SHA256::from_slice(&bytes[..prefix_len]);
             let candidate = service.database().get_by_partial(&file_info, &hash64k);
-            if let Some(candidate) = candidate {
+            if let Some(candidate) = &candidate {
                 debug!(
                     "Candidato probable encontrado para '{}': {}",
                     file_info.path().display(),
                     candidate.hash
                 );
+
+                // First paint from cache while the original is decoded
+                // and the full hash is verified (spec 001 RF-26/RF-30).
+                let cache = service.storage().cache();
+                let cached = cache
+                    .cached_preview(&candidate.hash, preview_width, preview_height)
+                    .or_else(|| cache.cached_thumbnail(&candidate.hash));
+                if let Some(image) = cached
+                    && !send_message(&sender, hwnd, LoadMessage::Scaled(image))
+                {
+                    return;
+                }
             }
 
             let bytes = Arc::<[u8]>::from(bytes);
@@ -240,5 +252,102 @@ mod tests {
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(message, LoadMessage::InvalidFormat));
+    }
+
+    fn fixture_info() -> (PathBuf, ImageInfo) {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let file_info = FileInfo::from_path(&fixture).unwrap();
+        let bytes = std::fs::read(&fixture).unwrap();
+        let info = ImageInfo::from_file_n_data(file_info, &bytes).unwrap();
+        (fixture, info)
+    }
+
+    fn persistent_config(root: &std::path::Path) -> AppConfig {
+        AppConfig::with_custom_storage(true, "en".to_string(), LevelFilter::Off, root.to_path_buf())
+    }
+
+    fn store_candidate(config: &AppConfig, candidate: &ImageInfo) {
+        let mut database = AppService::new(config).database().clone_box();
+        database.store_image_file(candidate).unwrap();
+    }
+
+    fn write_cached_preview(config: &AppConfig, hash: &SHA256) {
+        let cache_path = AppService::new(config).storage().cache().path().clone();
+        let path = crate::storage::Cache::preview_path(&cache_path, hash, 200, 200);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        for _ in 0..(200 * 200) {
+            bytes.extend_from_slice(&[10, 20, 30, 255]);
+        }
+        std::fs::write(&path, bytes).unwrap();
+    }
+
+    #[test]
+    fn cached_preview_is_the_first_paint_for_a_probable_candidate() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash);
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match first {
+            LoadMessage::Scaled(image) => {
+                assert_eq!(image.dimensions(), (200, 200));
+                assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
+            }
+            _ => panic!("se esperaba la preview cacheada como primer pintado"),
+        }
+
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            if matches!(message, LoadMessage::Complete(_)) {
+                saw_complete = true;
+                break;
+            }
+        }
+        assert!(saw_complete);
+    }
+
+    #[test]
+    fn hash_mismatch_replaces_the_cached_preview_with_the_decoded_image() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+
+        let wrong_hash = SHA256::new("e".repeat(64)).unwrap();
+        let mut candidate = info.clone();
+        candidate.hash = wrong_hash.clone();
+        store_candidate(&config, &candidate);
+        write_cached_preview(&config, &wrong_hash);
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match &first {
+            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 200)),
+            _ => panic!("se esperaba la preview cacheada del candidato"),
+        }
+
+        let second = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match second {
+            LoadMessage::Scaled(image) => {
+                assert_ne!(image.dimensions(), (200, 200));
+            }
+            _ => panic!("se esperaba la imagen escalada real tras el mismatch"),
+        }
+
+        let third = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(third, LoadMessage::Complete(_)));
     }
 }

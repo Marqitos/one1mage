@@ -48,7 +48,7 @@
       (RF-37, RF-10, RF-14, RF-22)
       Hecho cuando: tests de clasificación de ancestros y de decisión
       por canal en verde; manual desde PowerShell sin msgbox.
-- [ ] T8. Primer pintado desde caché del candidato: si existe preview
+- [x] T8. Primer pintado desde caché del candidato: si existe preview
       cacheada del tamaño visible se muestra al instante; si no, la
       miniatura cacheada; si el hash completo no coincide, se sustituye
       por la imagen real. (RF-26, RF-28, RF-30, RF-35)
