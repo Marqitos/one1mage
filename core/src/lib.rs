@@ -22,6 +22,7 @@ pub mod models;
 pub mod renderer;
 pub mod shell;
 pub mod storage;
+pub mod wic;
 pub mod window;
 
 // Re-export commonly used types

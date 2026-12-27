@@ -10,7 +10,7 @@
       directorio actual en `FileInfo::from_path` (sin `unwrap()` sobre el
       padre vacío). (RF-23)
       Hecho cuando: test con nombre de archivo a secas en verde, sin panic.
-- [ ] T3. Módulo WIC de decodificación completa desde memoria: frame a
+- [x] T3. Módulo WIC de decodificación completa desde memoria: frame a
       RGBA a resolución original (retenida para zoom al 100 %) con
       dimensiones y formato desde el stream en memoria, errores como
       `Err` (sin panic). (RF-1, RF-2, RF-3, RF-9, RF-36)
