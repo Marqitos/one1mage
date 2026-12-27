@@ -56,5 +56,9 @@ harness = false
 name = "preview_formatos"
 harness = false
 
+[[bench]]
+name = "preview_cache"
+harness = false
+
 [dev-dependencies]
 tempfile = "3.8"

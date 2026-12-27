@@ -71,12 +71,24 @@
       (RF-20, RF-21, RF-22)
       Hecho cuando: forzando cada backend por configuración se ve la
       imagen en los tres caminos, o el msgbox de RF-22.
-- [ ] T11. Benchmarks de regresión: repetir `carga_actual` y
+- [x] T11. Benchmarks de regresión: repetir `carga_actual` y
       `wic_carga`, añadir la medida de carga de preview cacheada
       (primer pintado) y registrar la comparativa antes/después.
       (Criterios de finalización)
       Hecho cuando: `cargo bench` en verde y resultados anotados junto
       a esta spec o en la validación.
+      Resultados actuales (`cargo bench`, perfil release, mediana de 15
+      iteraciones, misma máquina):
+      - `preview_cache`: caché PBGRA8 1884×1248 → `cached_preview`
+        `6,777 ms`.
+      - `carga_actual`, fixture blueberries: `load_image`
+        `189,029 ms`; `SHA256::from_reader` `37,847 ms`.
+      - `wic_carga`, fixture blueberries: WIC completo `159,245 ms`;
+        transform escalado `120,496 ms`.
+      - Comparativa: la caché es ~17,8× más rápida que el transform
+        WIC actual y ~27,9× más rápida que `load_image` actual.
+        Frente al baseline registrado en el plan (`237 ms` de
+        decode+hash secuencial), la caché es ~35× más rápida.
 - [ ] T12. Validación final: checklist RF a RF (1–35) con su test o
       comprobación manual, `cargo test` + clippy + fmt en verde y demo
       manual (válida, inexistente, formato inválido, sin argumento).
