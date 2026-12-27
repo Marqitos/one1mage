@@ -1,0 +1,133 @@
+# Tareas — Spec 002 (`002-core-configuracion`)
+
+Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
+"Hecho cuando:" verificable. Marcar con `[x]` al completar.
+
+## Fase 1: CLI y configuración
+
+- [ ] T1. Parseo de argumentos de línea de comandos en `src/cli/mod.rs`:
+  `--config`, `--lang`, `--log`, `--storage`, `--backend`, `--force-software`,
+  `--background`, `--help` y el argumento posicional de imagen.
+  (RF-1 a RF-10, RF-56, RF-58)
+  Hecho cuando: tests de `cli::parse` con todas las opciones en cualquier
+  orden, `--help` sin imagen, y argumento posicional primero en verde.
+
+- [ ] T2. Carga de `config.json` y precedencia de valores en
+  `src/app/app_config.rs`: CLI > archivo > defecto; resolución de idioma
+  CLI > config > sistema > inglés; tolerancia a valores corruptos.
+  (RF-1 a RF-4, RF-11 a RF-13)
+  Hecho cuando: tests de carga de archivo, precedencia, valor corrupto
+  ignorado con aviso en registro, y resolución de idioma en verde.
+
+## Fase 2: Mensajes y registro
+
+- [ ] T3. ResourceManager con mensajes por clave en español e inglés en
+  `src/app/resource_manager.rs`: fallback a inglés y a la propia clave.
+  (RF-15 a RF-18)
+  Hecho cuando: tests de obtención de mensaje por clave en es/en, clave
+  ausente (fallback inglés), y clave inexistente (devuelve la clave) en verde.
+
+- [ ] T4. Registro: consola y log diario `AAAAMMDD.log` en la ruta de
+  almacenamiento en `src/storage/file_system.rs`; nivel `warn` por defecto;
+  registro de configuración aplicada, backend, fases de carga y errores.
+  (RF-19 a RF-22)
+  Hecho cuando: tests de escritura de log diario, nivel de registro, y
+  registro de fases con duración en verde.
+
+## Fase 3: Caché
+
+- [ ] T5. Verificación proactiva de preview cacheada y regeneración si falta
+  o está corrupta en `src/app/background_loader.rs`.
+  (RF-23, RF-25, RF-26)
+  Hecho cuando: test de preview cacheada corrupta se regenera automáticamente
+  en verde.
+
+- [ ] T6. Manejo explícito de fallos de escritura en caché: aviso en registro
+  y continuar sin caché en `src/app/background_loader.rs` y
+  `src/storage/file_system.rs`.
+  (RF-28)
+  Hecho cuando: test de fallo de escritura en caché no bloquea la imagen y
+  deja aviso en registro en verde.
+
+- [ ] T7. Miniatura desde caché de Windows: continuar sin miniatura si Windows
+  no la proporciona; logging explícito.
+  (RF-24, RF-31)
+  Hecho cuando: test de ausencia de miniatura de Windows no bloquea la imagen
+  en verde.
+
+## Fase 4: Navegación por carpeta
+
+- [ ] T8. Carga y orden de imágenes compatibles de la carpeta: solo extensiones
+  soportadas, orden del Explorador si existe, fallback a nombre natural.
+  (RF-29, RF-30)
+  Hecho cuando: test de filtrado de imágenes y orden natural/Explorador en verde.
+
+- [ ] T9. Navegación siguiente/anterior con detención en extremos en
+  `src/app/viewer.rs`.
+  (RF-31 a RF-33, RF-36)
+  Hecho cuando: test de next/previous, primera y última imagen se mantienen
+  en verde.
+
+- [ ] T10. Precarga en segundo plano de preview y miniatura de vecinas
+  (siguiente y anterior) en `src/app/viewer.rs` y
+  `src/app/background_loader.rs`.
+  (RF-34, RF-35)
+  Hecho cuando: test de precarga de vecinas y primer pintado desde caché en verde.
+
+## Fase 5: Metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
+
+- [ ] T11. Lectura de `.picasa.ini` por carpeta: leyenda, valoración,
+  rotación, recorte y color; aplicación al mostrar cada imagen.
+  (RF-37, RF-41)
+  Hecho cuando: test de lectura de `.picasa.ini` y aplicación de metadatos en verde.
+
+- [ ] T12. Lectura y escritura de `1mage.xml` por carpeta: precedencia sobre
+  `.picasa.ini`; guardado de cambios de usuario sin modificar el original.
+  (RF-38 a RF-41)
+  Hecho cuando: test de `1mage.xml`, precedencia sobre `.picasa.ini`, y
+  guardado de edición en verde.
+
+- [ ] T13. Lectura de `desktop.ini`: `LocalizedResourceName` con expansión de
+  variables de entorno, `InfoTip`, nombre de carpeta en ventana.
+  (RF-42, RF-43)
+  Hecho cuando: test de lectura de `desktop.ini` y resolución de nombre
+  localizado en verde.
+
+- [ ] T14. Identidad de carpeta y sección `[One1mage]` en `desktop.ini`:
+  actualización de ruta al mover/renombrar, no reasignar si el ID existe en
+  otra ruta activa.
+  (RF-46 a RF-48)
+  Hecho cuando: test de identidad de carpeta, actualización de ruta, y
+  sección `[One1mage]` en verde.
+
+## Fase 6: Galería, zoom y fondo
+
+- [ ] T15. Galería de miniaturas (64×64) en el orden de navegación;
+  distinguir imagen actual; carga en segundo plano sin bloquear.
+  (RF-49 a RF-51)
+  Hecho cuando: test de galería de miniaturas y distinción de imagen actual
+  en verde.
+
+- [ ] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
+  ventana, restablecimiento a 100 %, desplazamiento al 100 %.
+  (RF-52 a RF-55)
+  Hecho cuando: test de zoom y desplazamiento en verde.
+
+- [ ] T17. Fondo de ventana: negro semitransparente (defecto) o patrón de
+  cuadros; parámetro `--background` y archivo de configuración.
+  (RF-57, RF-58)
+  Hecho cuando: test de fondo negro y cuadros en verde.
+
+## Fase 7: Ayuda y validación final
+
+- [ ] T18. Ayuda de línea de comandos `--help`: texto de uso del
+  ResourceManager, termina sin abrir ventana ni msgbox.
+  (RF-56)
+  Hecho cuando: test de `--help` con y sin imagen en verde.
+
+- [ ] T19. Validación final: checklist RF a RF (1–58) con su test o
+  comprobación manual registrada; `cargo test` + clippy + fmt en verde;
+  demo manual (--lang en/es, --config válido y corrupto, log diario,
+  navegación, .picasa.ini y 1mage.xml, desktop.ini, galería, zoom).
+  (Todos)
+  Hecho cuando: cada RF tiene evidencia registrada y la demo OK.

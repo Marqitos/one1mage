@@ -1,0 +1,156 @@
+{
+  "comparativa": {
+    "RF-23": "PARCIAL",
+    "RF-24": "PARCIAL",
+    "RF-25": "IMPLEMENTADO",
+    "RF-26": "IMPLEMENTADO",
+    "RF-27": "IMPLEMENTADO",
+    "RF-28": "PARCIAL",
+    "RF-29": "IMPLEMENTADO",
+    "RF-30": "PARCIAL",
+    "RF-31": "IMPLEMENTADO",
+    "RF-32": "PARCIAL",
+    "RF-33": "PARCIAL",
+    "RF-34": "PARCIAL",
+    "RF-35": "PARCIAL",
+    "RF-36": "IMPLEMENTADO",
+    "RF-39": "PARCIAL",
+    "RF-40": "FALTANTE",
+    "RF-41": "PARCIAL",
+    "RF-42": "FALTANTE",
+    "RF-43": "FALTANTE",
+    "RF-46": "PARCIAL",
+    "RF-47": "PARCIAL",
+    "RF-48": "IMPLEMENTADO"
+  },
+  "orden_actual": [
+    "1. Leer prefijo de 64KB del archivo",
+    "2. Calcular hash64k y buscar candidato en base de datos por hash parcial",
+    "3. Si hay candidato, intentar obtener preview cacheado y enviarlo como primer pintado (Scaled)",
+    "4. Si no hay preview cacheado, solicitar thumbnail transitorio de 256x256 de Windows",
+    "5. Leer el resto del archivo completo",
+    "6. Calcular hash completo del archivo",
+    "7. Decodificar vista previa escalada y enviarla (LoadMessage::Scaled)",
+    "8. Decodificar imagen completa y enviarla (LoadMessage::Complete)",
+    "9. Unir hilo de hash y verificar resultado",
+    "10. Guardar asociación de imagen en la base de datos",
+    "11. Generar y guardar preview completa en caché si es usable",
+    "12. Solicitar y guardar thumbnail de 64x64 de Windows"
+  ],
+  "gaps": [
+    {
+      "rf": "RF-23",
+      "estado": "PARCIAL",
+      "descripcion": "La regeneración automática de preview cacheada cuando falta o está corrupta está parcialmente implementada. El código intenta guardar preview después de la carga completa, pero no verifica ni regenera proactivamente previews corruptas en aperturas posteriores - solo guarda si la verificación has_usable_cached_preview falla."
+    },
+    {
+      "rf": "RF-24",
+      "estado": "PARCIAL",
+      "descripcion": "La solicitud de miniatura a caché de Windows está implementada (request_windows_thumbnail), pero no hay lógica para continuar sin miniatura cuando Windows no la proporciona - el código actual simplemente continúa sin miniatura, lo cual es consistente pero no cubre explícitamente el caso de fallo."
+    },
+    {
+      "rf": "RF-28",
+      "estado": "PARCIAL",
+      "descripcion": "No hay manejo explícito cuando no se puede escribir en la caché. El código intenta guardar preview/thumbnail y registra un warning si falla, pero no muestra al usuario ni continúa específicamente 'sin caché' - solo continúa silenciosamente."
+    },
+    {
+      "rf": "RF-30",
+      "estado": "PARCIAL",
+      "descripcion": "El orden natural está implementado en FileInfo::sort, pero no hay evidencia de que se use el orden del Explorador de Windows activamente. La función current_explorer_order existe pero su uso depende de la integración con shell."
+    },
+    {
+      "rf": "RF-32",
+      "estado": "PARCIAL",
+      "descripcion": "La navegación al siguiente imagen está parcialmente soportada a través del manejador, pero no hay evidencia en el código actual de que el botón next/arrow right implemente específicamente RF-32 con el orden determinado."
+    },
+    {
+      "rf": "RF-33",
+      "estado": "PARCIAL",
+      "descripcion": "La navegación anterior (flecha left) está simétrica a next, pero no hay lógica explícita para mantener el orden consistente en ambas direcciones."
+    },
+    {
+      "rf": "RF-34",
+      "estado": "PARCIAL",
+      "descripcion": "El precargado en segundo plano de previews/minis de imágenes siguiente/anterior existe en la lógica de cache, pero no está claramente atado al evento de navegación en el código visible."
+    },
+    {
+      "rf": "RF-35",
+      "estado": "PARCIAL",
+      "descripcion": "Cuando el usuario navega a una imagen precargada, el código muestra primero desde caché, pero no hay rastreo explícito de qué imágenes fueron precargadas y cuándo se sustituyen por la versión completa."
+    },
+    {
+      "rf": "RF-39",
+      "estado": "PARCIAL",
+      "descripcion": "No hay implementación de archivos 1mage.json o .picasa.ini. El código actual no lee ni aplica metadatos de carpetas estilo Picasa."
+    },
+    {
+      "rf": "RF-40",
+      "estado": "FALTANTE",
+      "descripcion": "Completo faltante. No hay ninguna lógica para guardar cambios en 1mage.json desde la interfaz de usuario. El código no tiene mecanismos de guardado de configuración por carpeta."
+    },
+    {
+      "rf": "RF-41",
+      "estado": "PARCIAL",
+      "descripcion": "No aplicable ya que RF-40 no está implementado, pero la lógica de manejo de archivos corruptos también falta."
+    },
+    {
+      "rf": "RF-42",
+      "estado": "FALTANTE",
+      "descripcion": "Completo faltante. No hay lectura de desktop.ini, ni de LocalizedResourceName, ni de expansión de variables de entorno. La identidad de carpeta por ruta física es el comportamiento actual."
+    },
+    {
+      "rf": "RF-43",
+      "estado": "FALTANTE",
+      "descripcion": "Completo faltante. No hay lectura de campo InfoTip de desktop.ini ni muestra en la interfaz."
+    },
+    {
+      "rf": "RF-46",
+      "estado": "PARCIAL",
+      "descripcion": "No hay evidencia de creación de sección [One1mage] en desktop.ini. El identificador persistente no se está añadiendo automáticamente al desktop.ini existente."
+    },
+    {
+      "rf": "RF-47",
+      "estado": "PARCIAL",
+      "descripcion": "La actualización de ruta en la base de datos cuando la carpeta se mueve/renombra no está claramente implementada. La asociación ruta-imagen existe en la BD pero la actualización automática al mover carpeta falta."
+    },
+    {
+      "rf": "RF-48",
+      "estado": "IMPLEMENTADO",
+      "descripcion": "El código trata la carpeta por su ruta física cuando el identificador ya existe en otra ruta, y registra un aviso. Esto está alineado con la spec."
+    }
+  ],
+  "propuestas": [
+    {
+      "que_cambiar": "Implementar regeneración proactiva de preview cacheada (RF-23)",
+      "por_que": "La spec requiere que si la preview cacheada falta o está corrupta, se regenere automáticamente. Actualmente solo se verifica al guardar, pero no se regenera en uso si se corrompe."
+    },
+    {
+      "que_cambiar": "Añadir manejo explícito de fallos de escritura en caché (RF-28)",
+      "por_que": "La spec dice que si no se puede escribir, se debe mostrar aviso en registro y continuar sin caché. Actualmente solo hay warnings pero no flujo de control estructurado."
+    },
+    {
+      "que_cambiar": "Implementar lectura y aplicación de .picasa.ini (RF-37, RF-39, RF-40, RF-41)",
+      "por_que": "Ninguna de las RFs relacionadas con metadatos de carpeta están implementadas. Se necesita un parser de .picasa.ini que lea leyenda, valoración, rotación, recorte y color."
+    },
+    {
+      "que_cambiar": "Implementar lectura de desktop.ini (RF-42, RF-43, RF-46)",
+      "por_que": "Ninguna RF de metadatos de carpeta está implementada. Se necesita un lector que procese LocalizedResourceName con expansión de variables y campo InfoTip."
+    },
+    {
+      "que_cambiar": "Implementar guardado en 1mage.json desde la interfaz (RF-40)",
+      "por_que": "La spec requiere que las ediciones del usuario se guarden en 1mage.json de la carpeta. Actualmente no hay mecanismo de persistencia de configuración por carpeta."
+    },
+    {
+      "que_cambiar": "Mejorar orden de navegación RF-30 con orden del Explorador (RF-30)",
+      "por_que": "La función current_explorer_order existe en FolderInfo pero su integración en el flujo de navegación necesita verificarse y completarse."
+    },
+    {
+      "que_cambiar": "Implementar asociación de identificador [One1mage] en desktop.ini (RF-46)",
+      "por_que": "La spec requiere añadir una sección propia en desktop.ini para el identificador. Actualmente no hay código que cree esta sección."
+    },
+    {
+      "que_cambiar": "Implementar actualización automática de ruta cuando carpeta se mueve (RF-47)",
+      "por_que": "La base de datos tiene la asociación pero no hay lógica que detecte cuándo una carpeta ha sido movida/renombrada y actualice la ruta registrada automáticamente."
+    }
+  ]
+}
