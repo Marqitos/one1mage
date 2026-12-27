@@ -54,7 +54,7 @@
       por la imagen real. (RF-26, RF-28, RF-30, RF-35)
       Hecho cuando: tests/manual: reapertura con caché pinta la preview
       antes de completar la decodificación, y un mismatch la reemplaza.
-- [ ] T9. Generación tras verificar: preview PBGRA8 al tamaño del área
+- [x] T9. Generación tras verificar: preview PBGRA8 al tamaño del área
       disponible (o reutilización de una cacheada dentro del +15 % de
       superficie) y miniatura vía API de Windows
       (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`, 64×64: se guarda solo

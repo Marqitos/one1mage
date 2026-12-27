@@ -39,6 +39,101 @@ fn parse_preview_filename(name: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
+/// A thumbnail obtained from Windows: raw PBGRA pixels (straight from
+/// `GetDIBits` at 32bpp) with its real dimensions.
+#[derive(Debug, Clone)]
+pub struct WindowsThumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+impl WindowsThumbnail {
+    pub fn to_rgba_image(&self) -> Option<image::RgbaImage> {
+        bgra_bytes_to_rgba(&self.bgra, self.width, self.height)
+    }
+}
+
+/// Ask Windows for the cached thumbnail of `path` at 64x64 without
+/// asking it to generate one (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`).
+/// Returns `None` quickly when Windows has no cached thumbnail.
+pub fn request_windows_thumbnail(path: &Path) -> Option<WindowsThumbnail> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW,
+    };
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_INCACHEONLY,
+        SIIGBF_THUMBNAILONLY,
+    };
+
+    let _apartment = crate::shell::com::ComApartment::new().ok()?;
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let factory: IShellItemImageFactory =
+        unsafe { SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None) }.ok()?;
+    let bitmap = unsafe {
+        factory.GetImage(
+            SIZE { cx: 64, cy: 64 },
+            SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY,
+        )
+    }
+    .ok()?;
+
+    let mut bmp = BITMAP::default();
+    let got = unsafe {
+        GetObjectW(
+            bitmap,
+            size_of::<BITMAP>() as i32,
+            Some((&mut bmp as *mut BITMAP).cast()),
+        )
+    };
+    if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight == 0 || bmp.bmBitsPixel != 32 {
+        unsafe {
+            let _ = DeleteObject(bitmap);
+        }
+        return None;
+    }
+    let width = bmp.bmWidth as u32;
+    let height = bmp.bmHeight.unsigned_abs();
+
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = width as i32;
+    info.bmiHeader.biHeight = -(height as i32);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB.0;
+
+    let dc = unsafe { CreateCompatibleDC(windows::Win32::Graphics::Gdi::HDC::default()) };
+    let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+    let lines = unsafe {
+        GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height,
+            Some(buffer.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    unsafe {
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(bitmap);
+    }
+    if lines == 0 {
+        return None;
+    }
+    Some(WindowsThumbnail {
+        width,
+        height,
+        bgra: buffer,
+    })
+}
+
 impl Cache {
     /// Get the cache root path
     pub fn path(&self) -> &PathBuf {
@@ -99,33 +194,42 @@ impl Cache {
         }
     }
 
-    /// Load a cached preview for `hash` covering the requested size:
-    /// the smallest cached preview (by area) whose dimensions are at
-    /// least the requested ones and whose area exceeds the requested
-    /// area by at most 15 % (spec 001 RF-33). Supports the raw PBGRA8
-    /// files (`<W>x<H>.bgra`) and legacy PNG previews (`<W>x<H>.png`).
-    pub fn cached_preview(
+    /// Find a cached preview for `hash` reusable at the requested
+    /// bounding box: the smallest (by area) whose dimensions cover the
+    /// fit-to-box destination size for its own aspect and exceed that
+    /// destination area by at most 15 % (spec 001 RF-33). Supports the
+    /// raw PBGRA8 layout and legacy PNG previews.
+    pub fn find_cached_preview(
         &self,
         hash: &crate::SHA256,
         request_width: u32,
         request_height: u32,
-    ) -> Option<image::RgbaImage> {
+    ) -> Option<(PathBuf, u32, u32)> {
         if request_width == 0 || request_height == 0 {
             return None;
         }
         let root = Cache::preview_root(&self.0, hash);
-        let request_area = u64::from(request_width) * u64::from(request_height);
 
         // Candidates: (area, priority, path, width, height). Priority
         // breaks area ties: current .bgra layout > legacy preview/*.bgra
         // > legacy preview/*.png.
         let mut best: Option<(u64, u8, PathBuf, u32, u32)> = None;
         let mut consider = |path: PathBuf, w: u32, h: u32, priority: u8| {
-            if w < request_width || h < request_height {
+            if w == 0 || h == 0 {
+                return;
+            }
+            // Destination size of this candidate fitted into the
+            // requested box, preserving its aspect.
+            let scale = (f64::from(request_width) / f64::from(w))
+                .min(f64::from(request_height) / f64::from(h));
+            let dest_w = ((f64::from(w) * scale).round() as u32).max(1);
+            let dest_h = ((f64::from(h) * scale).round() as u32).max(1);
+            if w < dest_w || h < dest_h {
                 return;
             }
             let area = u64::from(w) * u64::from(h);
-            if area * 100 > request_area * 115 {
+            let dest_area = u64::from(dest_w) * u64::from(dest_h);
+            if area * 100 > dest_area * 115 {
                 return;
             }
             let replace = match &best {
@@ -182,12 +286,80 @@ impl Cache {
         }
 
         let (_, _, path, width, height) = best?;
+        Some((path, width, height))
+    }
+
+    /// Load the reusable cached preview for `hash`, if any (see
+    /// `find_cached_preview` for the reuse rule).
+    pub fn cached_preview(
+        &self,
+        hash: &crate::SHA256,
+        request_width: u32,
+        request_height: u32,
+    ) -> Option<image::RgbaImage> {
+        let (path, width, height) =
+            self.find_cached_preview(hash, request_width, request_height)?;
         if path.extension().is_some_and(|e| e == "png") {
             let image = image::open(&path).ok()?;
             return Some(image.into_rgba8());
         }
         let bytes = std::fs::read(&path).ok()?;
         bgra_bytes_to_rgba(&bytes, width, height)
+    }
+
+    /// Whether a usable cached preview exists for `hash` (a candidate
+    /// file is present and decodable). Used to skip regeneration.
+    pub fn has_usable_cached_preview(
+        &self,
+        hash: &crate::SHA256,
+        request_width: u32,
+        request_height: u32,
+    ) -> bool {
+        self.cached_preview(hash, request_width, request_height)
+            .is_some()
+    }
+
+    /// Save a preview as raw PBGRA8 at
+    /// `<shard>/<actual W>x<H>/<hash rest>.bgra` (atomically via a
+    /// temporary file in the same directory).
+    pub fn save_preview(
+        &self,
+        hash: &crate::SHA256,
+        image: &image::RgbaImage,
+    ) -> std::io::Result<()> {
+        let path = Cache::preview_path(&self.0, hash, image.width(), image.height());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut bgra = Vec::with_capacity(image.as_raw().len());
+        for pixel in image.pixels() {
+            bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+        let tmp = path.with_extension("bgra.tmp");
+        std::fs::write(&tmp, &bgra)?;
+        std::fs::rename(&tmp, &path)
+    }
+
+    /// Save a 64x64 thumbnail as raw PBGRA8. The caller must have
+    /// verified the dimensions; anything else is not cached (RF-35).
+    pub fn save_thumbnail(
+        &self,
+        hash: &crate::SHA256,
+        thumbnail: &WindowsThumbnail,
+    ) -> std::io::Result<()> {
+        if thumbnail.width != 64 || thumbnail.height != 64 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "la miniatura debe medir exactamente 64x64 para guardarse",
+            ));
+        }
+        let path = Cache::thumbnail_path(&self.0, hash);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("pbgra.tmp");
+        std::fs::write(&tmp, &thumbnail.bgra)?;
+        std::fs::rename(&tmp, &path)
     }
 
     /// Load the cached 64x64 thumbnail (raw PBGRA8) for a hash, if the
@@ -366,5 +538,42 @@ mod tests {
         let thumb = cache.cached_thumbnail(&hash).expect("miniatura");
         assert_eq!(thumb.dimensions(), (64, 64));
         assert_eq!(thumb.get_pixel(0, 0).0, [30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn save_thumbnail_only_accepts_exactly_64x64() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = Cache(temp_dir.path().join("cache"));
+        let hash = sample_hash();
+
+        let smaller = WindowsThumbnail {
+            width: 32,
+            height: 32,
+            bgra: vec![0; 32 * 32 * 4],
+        };
+        assert!(cache.save_thumbnail(&hash, &smaller).is_err());
+        assert!(cache.cached_thumbnail(&hash).is_none());
+
+        let exact = WindowsThumbnail {
+            width: 64,
+            height: 64,
+            bgra: vec![7; 64 * 64 * 4],
+        };
+        cache.save_thumbnail(&hash, &exact).unwrap();
+        assert!(cache.cached_thumbnail(&hash).is_some());
+    }
+
+    #[test]
+    fn save_preview_writes_pbgra_loadable_by_cached_preview() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = Cache(temp_dir.path().join("cache"));
+        let hash = sample_hash();
+        let image = image::RgbaImage::from_pixel(8, 6, image::Rgba([30, 20, 10, 255]));
+
+        cache.save_preview(&hash, &image).unwrap();
+
+        let loaded = cache.cached_preview(&hash, 8, 6).expect("preview guardada");
+        assert_eq!(loaded.dimensions(), (8, 6));
+        assert_eq!(loaded.get_pixel(0, 0).0, [30, 20, 10, 255]);
     }
 }

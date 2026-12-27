@@ -103,6 +103,8 @@ impl BackgroundImageLoader {
             };
             let hash64k = SHA256::from_slice(&bytes[..prefix_len]);
             let candidate = service.database().get_by_partial(&file_info, &hash64k);
+            let mut sent_first_paint = false;
+            let mut windows_thumbnail = None;
             if let Some(candidate) = &candidate {
                 debug!(
                     "Candidato probable encontrado para '{}': {}",
@@ -116,7 +118,21 @@ impl BackgroundImageLoader {
                 let cached = cache
                     .cached_preview(&candidate.hash, preview_width, preview_height)
                     .or_else(|| cache.cached_thumbnail(&candidate.hash));
-                if let Some(image) = cached
+                if let Some(image) = cached {
+                    if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
+                        return;
+                    }
+                    sent_first_paint = true;
+                }
+            }
+
+            if !sent_first_paint {
+                // Transient Windows thumbnail as first paint: shown
+                // even below 64x64, but only saved later if exact
+                // (spec 001 RF-35). Cache-only, so this fails fast.
+                windows_thumbnail = crate::storage::request_windows_thumbnail(&file_info.path());
+                if let Some(thumb) = &windows_thumbnail
+                    && let Some(image) = thumb.to_rgba_image()
                     && !send_message(&sender, hwnd, LoadMessage::Scaled(image))
                 {
                     return;
@@ -166,7 +182,7 @@ impl BackgroundImageLoader {
 
             let image_info = ImageInfo {
                 file: file_info.clone(),
-                hash: full_hash,
+                hash: full_hash.clone(),
                 hash64k: Some(hash64k),
                 width,
                 height,
@@ -180,7 +196,44 @@ impl BackgroundImageLoader {
                 );
             }
 
+            let complete_for_preview = complete.clone();
             send_message(&sender, hwnd, LoadMessage::Complete(complete));
+
+            // Generation after verification (spec 001 RF-27/RF-29): the
+            // complete image is already visible, so this never delays it.
+            let cache = service.storage().cache();
+            if !cache.has_usable_cached_preview(&full_hash, preview_width, preview_height) {
+                let preview = image::imageops::resize(
+                    &complete_for_preview,
+                    preview_width,
+                    preview_height,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                if let Err(error) = cache.save_preview(&full_hash, &preview) {
+                    warn!(
+                        "no se pudo guardar la vista previa de '{}': {error}",
+                        file_info.path().display()
+                    );
+                }
+            }
+
+            let thumbnail_to_save = match windows_thumbnail {
+                Some(thumb) => Some(thumb),
+                None if sent_first_paint => {
+                    crate::storage::request_windows_thumbnail(&file_info.path())
+                }
+                None => None,
+            };
+            if let Some(thumb) = thumbnail_to_save
+                && thumb.width == 64
+                && thumb.height == 64
+                && let Err(error) = cache.save_thumbnail(&full_hash, &thumb)
+            {
+                warn!(
+                    "no se pudo guardar la miniatura de '{}': {error}",
+                    file_info.path().display()
+                );
+            }
         });
     }
 }
@@ -221,14 +274,18 @@ mod tests {
         assert!(scaled.width() <= 200);
         assert!(scaled.height() <= 200);
 
-        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
-        match message {
-            LoadMessage::Complete(image) => {
-                assert!(image.width() > 0);
-                assert!(image.height() > 0);
-            }
-            LoadMessage::Scaled(_) | LoadMessage::InvalidFormat => {
-                panic!("se esperaba la imagen completa")
+        // A transient Windows thumbnail may arrive as an extra Scaled
+        // message before the decoded scaled image; drain until Complete.
+        loop {
+            let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+            match message {
+                LoadMessage::Complete(image) => {
+                    assert!(image.width() > 0);
+                    assert!(image.height() > 0);
+                    break;
+                }
+                LoadMessage::Scaled(_) => continue,
+                LoadMessage::InvalidFormat => panic!("se esperaba la imagen completa"),
             }
         }
     }
@@ -349,5 +406,62 @@ mod tests {
 
         let third = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(third, LoadMessage::Complete(_)));
+    }
+
+    #[test]
+    fn first_open_generates_a_loadable_cached_preview_after_verification() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+
+        // 4928x3264 resized into a 200x200 box keeps aspect: 200x132.
+        let cache_root = AppService::new(&config).storage().cache().path().clone();
+        let preview_path = crate::storage::Cache::preview_path(&cache_root, &info.hash, 200, 132);
+        assert!(!preview_path.exists());
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&info.file, 200, 200, HWND::default(), sender);
+
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            if matches!(message, LoadMessage::Complete(_)) {
+                saw_complete = true;
+                break;
+            }
+        }
+        assert!(saw_complete);
+
+        // Generation runs after sending Complete; poll briefly for any
+        // generated .bgra under the cache shard of this hash.
+        fn find_bgra(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    find_bgra(&path, out);
+                } else if path.extension().is_some_and(|e| e == "bgra") {
+                    out.push(path);
+                }
+            }
+        }
+        let shard = crate::storage::Cache::preview_root(&cache_root, &info.hash);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut generated = Vec::new();
+        while generated.is_empty() && std::time::Instant::now() < deadline {
+            find_bgra(&shard, &mut generated);
+            if generated.is_empty() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        assert!(
+            !generated.is_empty(),
+            "se generó la preview en caché (esperada {preview_path:?}, shard {shard:?})"
+        );
+
+        let bytes = std::fs::read(&generated[0]).unwrap();
+        assert!(!bytes.is_empty() && bytes.len().is_multiple_of(4));
     }
 }
