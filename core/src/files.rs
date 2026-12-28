@@ -481,7 +481,11 @@ pub struct IniImageMetadata {
 
 /// Metadatos de archivos `.ini` de toda una carpeta (`.picasa.ini`, `desktop.ini`).
 ///
-/// Almacena entradas a nivel de carpeta y entradas por archivo.
+/// - `.picasa.ini`: todas las secciones son metadatos por archivo.
+/// - `desktop.ini`: solo valores conocidos de carpeta (`LocalizedResourceName`,
+///   `InfoTip`, `FolderType`) y la sección `[One1mage]` para `folder_id`.
+///   Las secciones desconocidas de `desktop.ini` no son metadatos por archivo.
+///
 /// Si ningún archivo existe o está corrupto, se devuelve un valor por defecto vacío (RF-41).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IniFolderMetadata {
@@ -490,8 +494,10 @@ pub struct IniFolderMetadata {
     /// Archivos usados para los metadatos (`.picasa.ini`, `desktop.ini`, ...) y su hash.
     pub sources: HashMap<String, SHA256>,
     /// Entradas que aplican a toda la carpeta (sección sin nombre o `[Folder]`).
+    /// Incluye `LocalizedResourceName`, `InfoTip` y `FolderType` de `desktop.ini`.
     pub entries: HashMap<String, String>,
     /// Entradas que aplican a cada archivo (nombre de archivo -> pares clave-valor).
+    /// Solo se rellena para secciones de `.picasa.ini`.
     pub files: HashMap<String, HashMap<String, String>>,
     /// Hash para detectar cambios en cada sección: (Archivo fuente, sección) -> Hash.
     pub sections: HashMap<(String, String), SHA256>,
@@ -500,8 +506,12 @@ pub struct IniFolderMetadata {
 impl IniFolderMetadata {
     /// Carga los metadatos de `.picasa.ini` y `desktop.ini` de una carpeta.
     ///
-    /// Lee ambos archivos si existen. Cada sección `[nombre]` se trata como
-    /// metadatos de ese archivo; las claves y valores vacíos se ignoran.
+    /// - `.picasa.ini`: todas las secciones son metadatos por archivo.
+    /// - `desktop.ini`: solo valores conocidos de carpeta
+    ///   (`LocalizedResourceName`, `InfoTip`, `FolderType`) y la sección
+    ///   `[One1mage]` para `folder_id`. Las secciones desconocidas no son
+    ///   metadatos por archivo.
+    ///
     /// Si un archivo no es UTF-8 válido se ignora ese archivo (RF-41).
     pub fn load(folder_path: &Path) -> io::Result<Self> {
         let mut metadata = IniFolderMetadata::default();
@@ -524,6 +534,7 @@ impl IniFolderMetadata {
                 Err(_) => continue,
             };
 
+            let is_picasa = ini_name == ".picasa.ini";
             let mut current_section: Option<String> = None;
 
             for line in content.lines() {
@@ -567,35 +578,52 @@ impl IniFolderMetadata {
                             metadata.entries.insert(key.to_string(), value.to_string());
                         }
                         Some(section) => {
-                            // Entrada por archivo/sección
-                            metadata
-                                .files
-                                .entry(section.clone())
-                                .or_default()
-                                .insert(key.to_string(), value.to_string());
+                            if is_picasa {
+                                // En .picasa.ini, toda sección es metadato de archivo
+                                metadata
+                                    .files
+                                    .entry(section.clone())
+                                    .or_default()
+                                    .insert(key.to_string(), value.to_string());
+                            } else {
+                                // En desktop.ini, solo valores conocidos de carpeta
+                                match section.as_str() {
+                                    ".ShellClassInfo" => match key {
+                                        "LocalizedResourceName" | "InfoTip" | "FolderType" => {
+                                            metadata
+                                                .entries
+                                                .insert(key.to_string(), value.to_string());
+                                        }
+                                        _ => {}
+                                    },
+                                    "One1mage" => {
+                                        if key == "folder_id"
+                                            && let Ok(folder_id) = Uuid::parse_str(value)
+                                        {
+                                            metadata.folder_id = Some(folder_id);
+                                        }
+                                    }
+                                    _ => {
+                                        // Secciones desconocidas de desktop.ini:
+                                        // no son metadatos por archivo, ignorar.
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Extraer folder_id de la sección [One1mage] si existe (RF-46).
-        if let Some(one1mage_entries) = metadata.files.get("One1mage")
-            && let Some(folder_id_str) = one1mage_entries.get("folder_id")
-            && let Ok(folder_id) = Uuid::parse_str(folder_id_str)
-        {
-            metadata.folder_id = Some(folder_id);
-        }
-
         Ok(metadata)
     }
 
-    /// Obtiene los metadatos de un archivo por su nombre.
+    /// Obtiene los metadatos de un archivo por su nombre (solo `.picasa.ini`).
     pub fn get(&self, file_name: &str) -> Option<&HashMap<String, String>> {
         self.files.get(file_name)
     }
 
-    /// Obtiene un valor específico de un archivo por clave.
+    /// Obtiene un valor específico de un archivo por clave (solo `.picasa.ini`).
     pub fn get_value(&self, file_name: &str, key: &str) -> Option<&str> {
         self.files
             .get(file_name)
@@ -603,9 +631,25 @@ impl IniFolderMetadata {
             .map(|v| v.as_str())
     }
 
+    /// Nombre localizado de la carpeta desde `desktop.ini`.
+    pub fn localized_resource_name(&self) -> Option<&str> {
+        self.entries
+            .get("LocalizedResourceName")
+            .map(|v| v.as_str())
+    }
+
+    pub fn infotip(&self) -> Option<&str> {
+        self.entries.get("InfoTip").map(|v| v.as_str())
+    }
+
+    /// Tipo de carpeta desde `desktop.ini` (ej. `Pictures`).
+    pub fn folder_type(&self) -> Option<&str> {
+        self.entries.get("FolderType").map(|v| v.as_str())
+    }
+
     /// Indica si no hay entradas cargadas.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.files.is_empty()
+        self.entries.is_empty() && self.files.is_empty() && self.folder_id.is_none()
     }
 }
 
@@ -989,16 +1033,12 @@ InfoTip=Carpeta de imágenes
         .unwrap();
 
         let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
-        let shell = metadata.get(".ShellClassInfo").unwrap();
 
         assert_eq!(
-            shell.get("LocalizedResourceName"),
-            Some(&"@%SystemRoot%\\system32\\shell32.dll,-21781".to_string())
+            metadata.localized_resource_name(),
+            Some("@%SystemRoot%\\system32\\shell32.dll,-21781")
         );
-        assert_eq!(
-            shell.get("InfoTip"),
-            Some(&"Carpeta de imágenes".to_string())
-        );
+        assert_eq!(metadata.infotip(), Some("Carpeta de imágenes"));
     }
 
     #[test]
@@ -1118,10 +1158,9 @@ InfoTip=Carpeta de imágenes de vacaciones
         .unwrap();
 
         let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
-        let shell = metadata.get(".ShellClassInfo").unwrap();
         assert_eq!(
-            shell.get("InfoTip"),
-            Some(&"Carpeta de imágenes de vacaciones".to_string())
+            metadata.infotip(),
+            Some("Carpeta de imágenes de vacaciones")
         );
     }
 
@@ -1137,10 +1176,9 @@ LocalizedResourceName=@%SystemRoot%\system32\shell32.dll,-21781
         .unwrap();
 
         let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
-        let shell = metadata.get(".ShellClassInfo").unwrap();
         assert_eq!(
-            shell.get("LocalizedResourceName"),
-            Some(&"@%SystemRoot%\\system32\\shell32.dll,-21781".to_string())
+            metadata.localized_resource_name(),
+            Some("@%SystemRoot%\\system32\\shell32.dll,-21781")
         );
     }
 
@@ -1166,17 +1204,17 @@ LocalizedResourceName=@%SystemRoot%\system32\shell32.dll,-21781
 InfoTip=Mi carpeta
 
 [One1mage]
-folder_id=abc-123
+folder_id=550e8400-e29b-41d4-a716-446655440000
 "#,
         )
         .unwrap();
 
         let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
-        let shell = metadata.get(".ShellClassInfo").unwrap();
-        assert_eq!(shell.get("InfoTip"), Some(&"Mi carpeta".to_string()));
-
-        let one1mage = metadata.get("One1mage").unwrap();
-        assert_eq!(one1mage.get("folder_id"), Some(&"abc-123".to_string()));
+        assert_eq!(metadata.infotip(), Some("Mi carpeta"));
+        assert_eq!(
+            metadata.folder_id,
+            Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
+        );
     }
 
     // --- Tests de T14: identidad de carpeta y sección [One1mage] (RF-46, RF-47, RF-48) ---
@@ -1257,5 +1295,101 @@ folder_id=550e8400-e29b-41d4-a716-446655440000
             Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
         );
         // El folder_id leído debe ser el existente, no uno nuevo generado.
+    }
+
+    // --- Tests de diferenciación .picasa.ini vs desktop.ini ---
+
+    #[test]
+    fn ini_folder_metadata_picasa_ini_all_sections_are_file_metadata() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[foto.jpg]
+title=Leyenda
+rating=5
+
+[otro.jpg]
+title=Otra
+rotation=90
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+
+        // Todas las secciones de .picasa.ini son metadatos por archivo
+        let foto = metadata.get("foto.jpg").unwrap();
+        assert_eq!(foto.get("title"), Some(&"Leyenda".to_string()));
+        assert_eq!(foto.get("rating"), Some(&"5".to_string()));
+
+        let otro = metadata.get("otro.jpg").unwrap();
+        assert_eq!(otro.get("title"), Some(&"Otra".to_string()));
+        assert_eq!(otro.get("rotation"), Some(&"90".to_string()));
+    }
+
+    #[test]
+    fn ini_folder_metadata_desktop_ini_only_known_folder_values() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+LocalizedResourceName=@%SystemRoot%\shell32.dll,-21781
+InfoTip=Carpeta de imágenes
+FolderType=Pictures
+
+[SeccionDesconocida]
+clave=valor
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+
+        // Valores conocidos de carpeta de desktop.ini
+        assert_eq!(
+            metadata.localized_resource_name(),
+            Some("@%SystemRoot%\\shell32.dll,-21781")
+        );
+        assert_eq!(metadata.infotip(), Some("Carpeta de imágenes"));
+        assert_eq!(metadata.folder_type(), Some("Pictures"));
+
+        // Secciones desconocidas de desktop.ini NO son metadatos por archivo
+        assert!(metadata.get("SeccionDesconocida").is_none());
+    }
+
+    #[test]
+    fn ini_folder_metadata_desktop_ini_one1mage_section() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[One1mage]
+folder_id=550e8400-e29b-41d4-a716-446655440000
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert_eq!(
+            metadata.folder_id,
+            Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
+        );
+    }
+
+    #[test]
+    fn ini_folder_metadata_picasa_ini_unknown_sections_are_file_metadata() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[cualquier_cosa]
+clave_desconocida=valor
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+
+        // En .picasa.ini, cualquier sección es metadato de archivo
+        let seccion = metadata.get("cualquier_cosa").unwrap();
+        assert_eq!(seccion.get("clave_desconocida"), Some(&"valor".to_string()));
     }
 }
