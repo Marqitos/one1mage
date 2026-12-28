@@ -74,7 +74,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-29, RF-30)
   Hecho cuando: test de filtrado de imágenes y orden natural/Explorador en verde.
 
-- [ ] T9. Navegación siguiente/anterior con detención en extremos en
+- [x] T9. Navegación siguiente/anterior con detención en extremos en
   `src/app/viewer.rs`.
   (RF-31 a RF-33, RF-36)
   Hecho cuando: test de next/previous, primera y última imagen se mantienen

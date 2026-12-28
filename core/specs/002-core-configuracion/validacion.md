@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 177 tests pasan, 0 fallan.
+- `cargo test`: 183 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -43,12 +43,12 @@ Fecha: 2026-12-28
 | RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
 | RF-29 | Test de cargar solo imágenes compatibles de la carpeta | ok |
 | RF-30 | Test de orden del Explorador o nombre natural | ok |
-| RF-31 | Test de imagen actual situada en el orden de navegación | pendiente |
-| RF-32 | Test de botón siguiente / flecha derecha | pendiente |
-| RF-33 | Test de botón anterior / flecha izquierda | pendiente |
+| RF-31 | Test de imagen actual situada en el orden de navegación | ok |
+| RF-32 | Test de botón siguiente / flecha derecha | ok |
+| RF-33 | Test de botón anterior / flecha izquierda | ok |
 | RF-34 | Test de precarga en segundo plano de vecinas | pendiente |
 | RF-35 | Test de primer pintado desde caché al navegar | ok |
-| RF-36 | Test de detención en primera y última imagen | pendiente |
+| RF-36 | Test de detención en primera y última imagen | ok |
 | RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | pendiente |
 | RF-38 | Test de `1mage.xml` por carpeta, creado/actualizado desde UI | pendiente |
 | RF-39 | Test de precedencia de `1mage.xml` sobre `.picasa.ini` | pendiente |

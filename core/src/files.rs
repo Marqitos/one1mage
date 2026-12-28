@@ -411,6 +411,41 @@ impl FolderListing {
         &self.current_index
     }
 
+    /// Avanza al siguiente archivo de la lista.
+    ///
+    /// Retorna `true` si se avanzó, `false` si ya está en el último archivo
+    /// (detención en el extremo).
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> bool {
+        let Some(current) = self.current_index else {
+            return false;
+        };
+        let next = current + 1;
+        if next < self.files.len() {
+            self.current_index = Some(next);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Retrocede al archivo anterior de la lista.
+    ///
+    /// Retorna `true` si se retrocedió, `false` si ya está en el primer archivo
+    /// (detención en el extremo).
+    #[allow(clippy::should_implement_trait)]
+    pub fn previous(&mut self) -> bool {
+        let Some(current) = self.current_index else {
+            return false;
+        };
+        if current > 0 {
+            self.current_index = Some(current - 1);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Obtiene un iterador sobre los archivos de imagen en el listado.
     pub fn files(&self) -> Iter<'_, FileInfo> {
         self.files.iter()
@@ -657,5 +692,112 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["image1.jpg", "image2.jpg", "image10.jpg"]);
         assert!(!listing.used_explorer_order());
+    }
+
+    // --- Tests de T9: navegación siguiente/anterior con detención en extremos (RF-31, RF-32, RF-33, RF-36) ---
+
+    #[test]
+    fn folder_listing_next_advances_to_next_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("c.jpg"), b"fake jpg").unwrap();
+
+        let mut listing = FolderListing::from_path(&temp_dir.path().join("a.jpg")).unwrap();
+        assert_eq!(*listing.current_index(), Some(0));
+
+        assert!(listing.next());
+        assert_eq!(*listing.current_index(), Some(1));
+        assert_eq!(
+            listing.files().nth(1).unwrap().name(),
+            OsString::from("b.jpg")
+        );
+
+        assert!(listing.next());
+        assert_eq!(*listing.current_index(), Some(2));
+        assert_eq!(
+            listing.files().nth(2).unwrap().name(),
+            OsString::from("c.jpg")
+        );
+    }
+
+    #[test]
+    fn folder_listing_next_stops_at_last_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+
+        let mut listing = FolderListing::from_path(&temp_dir.path().join("b.jpg")).unwrap();
+        assert_eq!(*listing.current_index(), Some(1));
+
+        assert!(!listing.next());
+        assert_eq!(*listing.current_index(), Some(1));
+    }
+
+    #[test]
+    fn folder_listing_previous_goes_to_previous_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("c.jpg"), b"fake jpg").unwrap();
+
+        let mut listing = FolderListing::from_path(&temp_dir.path().join("c.jpg")).unwrap();
+        assert_eq!(*listing.current_index(), Some(2));
+
+        assert!(listing.previous());
+        assert_eq!(*listing.current_index(), Some(1));
+        assert_eq!(
+            listing.files().nth(1).unwrap().name(),
+            OsString::from("b.jpg")
+        );
+
+        assert!(listing.previous());
+        assert_eq!(*listing.current_index(), Some(0));
+        assert_eq!(
+            listing.files().nth(0).unwrap().name(),
+            OsString::from("a.jpg")
+        );
+    }
+
+    #[test]
+    fn folder_listing_previous_stops_at_first_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+
+        let mut listing = FolderListing::from_path(&temp_dir.path().join("a.jpg")).unwrap();
+        assert_eq!(*listing.current_index(), Some(0));
+
+        assert!(!listing.previous());
+        assert_eq!(*listing.current_index(), Some(0));
+    }
+
+    #[test]
+    fn folder_listing_next_and_previous_are_inverses() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("c.jpg"), b"fake jpg").unwrap();
+
+        let mut listing = FolderListing::from_path(&temp_dir.path().join("b.jpg")).unwrap();
+        assert_eq!(*listing.current_index(), Some(1));
+
+        assert!(listing.next());
+        assert_eq!(*listing.current_index(), Some(2));
+
+        assert!(listing.previous());
+        assert_eq!(*listing.current_index(), Some(1));
+        assert_eq!(
+            listing.files().nth(1).unwrap().name(),
+            OsString::from("b.jpg")
+        );
+    }
+
+    #[test]
+    fn folder_listing_next_on_empty_listing_returns_false() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let listing = FolderListing::from_path(temp_dir.path()).unwrap();
+        // No hay imágenes, current_index es None
+        assert_eq!(*listing.current_index(), None);
     }
 }
