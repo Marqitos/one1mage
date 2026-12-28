@@ -48,7 +48,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 3: Caché
 
-- [ ] T5. Verificación proactiva de preview cacheada y regeneración si falta
+- [x] T5. Verificación proactiva de preview cacheada y regeneración si falta
   o está corrupta en `src/app/background_loader.rs`.
   (RF-23, RF-25, RF-26)
   Hecho cuando: test de preview cacheada corrupta se regenera automáticamente

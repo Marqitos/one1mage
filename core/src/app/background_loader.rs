@@ -500,6 +500,50 @@ mod tests {
     }
 
     #[test]
+    fn corrupt_cached_preview_is_regenerated_automatically() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+
+        // Escribir una preview cacheada corrupta (tamaño incorrecto para las
+        // dimensiones declaradas, por lo que bgra_bytes_to_rgba devolverá None).
+        let cache_path = AppService::new(&config).storage().cache().path().clone();
+        let preview_path = crate::storage::Cache::preview_path(&cache_path, &info.hash, 200, 132);
+        std::fs::create_dir_all(preview_path.parent().unwrap()).unwrap();
+        std::fs::write(&preview_path, b"corrupt-preview-bytes-too-short").unwrap();
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        // La preview corrupta no debe usarse como primer pintado; se debe
+        // regenerar y enviar una preview válida.
+        let mut saw_valid_scaled = false;
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            match message {
+                LoadMessage::Scaled(image) => {
+                    if image.dimensions() == (200, 132) {
+                        saw_valid_scaled = true;
+                    }
+                }
+                LoadMessage::Complete(_) => {
+                    saw_complete = true;
+                    break;
+                }
+                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+            }
+        }
+        assert!(
+            saw_valid_scaled,
+            "se esperaba una preview escalada válida tras regenerar la corrupta"
+        );
+        assert!(saw_complete, "se esperaba la imagen completa");
+    }
+
+    #[test]
     fn first_open_generates_a_loadable_cached_preview_after_verification() {
         let (_fixture, info) = fixture_info();
         let temp_dir = tempfile::tempdir().unwrap();
