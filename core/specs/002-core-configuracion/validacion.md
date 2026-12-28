@@ -40,7 +40,7 @@ Fecha: 2026-12-28
 | RF-25 | Test de asociación preview/miniatura por hash completo | ok |
 | RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | ok |
 | RF-27 | Test de que no hay límite de tamaño ni limpieza de caché | pendiente |
-| RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | pendiente |
+| RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
 | RF-29 | Test de cargar solo imágenes compatibles de la carpeta | pendiente |
 | RF-30 | Test de orden del Explorador o nombre natural | pendiente |
 | RF-31 | Test de imagen actual situada en el orden de navegación | pendiente |
@@ -100,10 +100,10 @@ Fecha: 2026-12-28
 | RF-22 | Test de marca de tiempo y duración de fases de carga | pendiente |
 | RF-23 | Test de regeneración de preview cacheada faltante/corrupta | pendiente |
 | RF-24 | Test de continuar sin miniatura si Windows no la proporciona | pendiente |
-| RF-25 | Test de asociación preview/miniatura por hash completo | pendiente |
-| RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | pendiente |
+| RF-25 | Test de asociación preview/miniatura por hash completo | ok |
+| RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | ok |
 | RF-27 | Test de que no hay límite de tamaño ni limpieza de caché | pendiente |
-| RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | pendiente |
+| RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
 | RF-29 | Test de cargar solo imágenes compatibles de la carpeta | pendiente |
 | RF-30 | Test de orden del Explorador o nombre natural | pendiente |
 | RF-31 | Test de imagen actual situada en el orden de navegación | pendiente |

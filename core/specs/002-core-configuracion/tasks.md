@@ -54,7 +54,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de preview cacheada corrupta se regenera automáticamente
   en verde.
 
-- [ ] T6. Manejo explícito de fallos de escritura en caché: aviso en registro
+- [x] T6. Manejo explícito de fallos de escritura en caché: aviso en registro
   y continuar sin caché en `src/app/background_loader.rs` y
   `src/storage/file_system.rs`.
   (RF-28)

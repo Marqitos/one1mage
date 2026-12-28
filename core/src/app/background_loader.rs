@@ -544,6 +544,42 @@ mod tests {
     }
 
     #[test]
+    fn cache_write_failure_does_not_block_image() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+
+        // Forzar fallo de FileStoragePaths: la ruta de storage es un archivo,
+        // no un directorio, así que create_dir_all fallará y se usará
+        // NullStoragePaths (caché inaccesible).
+        let storage_file = temp_dir.path().join("storage_file");
+        std::fs::write(&storage_file, b"not a directory").unwrap();
+
+        let config =
+            AppConfig::with_custom_storage(true, "en".to_string(), LevelFilter::Off, storage_file);
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load(&info.file, 200, 200, HWND::default(), sender);
+
+        // La imagen debe mostrarse a pesar del fallo de caché (RF-28).
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            match message {
+                LoadMessage::Complete(_) => {
+                    saw_complete = true;
+                    break;
+                }
+                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+                LoadMessage::Scaled(_) => continue,
+            }
+        }
+        assert!(
+            saw_complete,
+            "se esperaba la imagen completa a pesar del fallo de caché"
+        );
+    }
+
+    #[test]
     fn first_open_generates_a_loadable_cached_preview_after_verification() {
         let (_fixture, info) = fixture_info();
         let temp_dir = tempfile::tempdir().unwrap();
