@@ -88,7 +88,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 5: Metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
 
-- [ ] T11. Lectura de `.picasa.ini` por carpeta: leyenda, valoración,
+- [x] T11. Lectura de `.picasa.ini` por carpeta: leyenda, valoración,
   rotación, recorte y color; aplicación al mostrar cada imagen.
   (RF-37, RF-41)
   Hecho cuando: test de lectura de `.picasa.ini` y aplicación de metadatos en verde.

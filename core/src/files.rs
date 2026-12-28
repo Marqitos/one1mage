@@ -462,9 +462,162 @@ impl FolderListing {
     }
 }
 
+/// Metadatos de una imagen leídos de `.picasa.ini`.
+///
+/// Todos los campos son opcionales: un valor ausente o inválido se ignora
+/// y se deja como `None` (RF-41).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PicasaImageMetadata {
+    /// Leyenda del archivo.
+    pub title: Option<String>,
+    /// Valoración (0-5).
+    pub rating: Option<i32>,
+    /// Rotación en grados.
+    pub rotation: Option<i32>,
+    /// Recorte como (left, top, right, bottom).
+    pub crop: Option<(i32, i32, i32, i32)>,
+    /// Ajuste de color como (r, g, b).
+    pub color: Option<(f32, f32, f32)>,
+}
+
+/// Metadatos de `.picasa.ini` para toda una carpeta.
+///
+/// Mapea el nombre de cada archivo a sus metadatos. Si el archivo no existe
+/// o está corrupto, se devuelve un mapa vacío (RF-41).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PicasaMetadata {
+    entries: HashMap<String, PicasaImageMetadata>,
+}
+
+impl PicasaMetadata {
+    /// Carga los metadatos de `.picasa.ini` de una carpeta.
+    ///
+    /// El formato es INI con una sección por nombre de archivo:
+    /// ```ini
+    /// [foto.jpg]
+    /// title=Leyenda
+    /// rating=5
+    /// rotation=90
+    /// crop=10,20,100,100
+    /// color=0.5,0.5,0.5
+    /// ```
+    ///
+    /// Claves desconocidas y valores inválidos se ignoran (RF-41).
+    pub fn load(folder_path: &Path) -> io::Result<Self> {
+        let ini_path = folder_path.join(".picasa.ini");
+        let content = match fs::read_to_string(&ini_path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => return Err(error),
+        };
+
+        let mut entries: HashMap<String, PicasaImageMetadata> = HashMap::new();
+        let mut current_section: Option<String> = None;
+
+        for line in content.lines() {
+            let line = line.trim();
+
+            // Ignorar líneas vacías y comentarios
+            if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+
+            // Detectar sección [nombre_archivo]
+            if let Some(rest) = line.strip_prefix('[') {
+                if let Some(name) = rest.strip_suffix(']') {
+                    current_section = Some(name.trim().to_string());
+                    entries
+                        .entry(current_section.as_ref().unwrap().clone())
+                        .or_default();
+                }
+                continue;
+            }
+
+            // Detectar par clave=valor dentro de una sección
+            if let Some((key, value)) = line.split_once('=') {
+                let key = key.trim();
+                let value = value.trim();
+
+                let Some(section) = &current_section else {
+                    continue;
+                };
+                let entry = entries.entry(section.clone()).or_default();
+
+                match key {
+                    "title" => {
+                        entry.title = Some(value.to_string());
+                    }
+                    "rating" => {
+                        if let Ok(rating) = value.parse::<i32>() {
+                            entry.rating = Some(rating);
+                        }
+                    }
+                    "rotation" => {
+                        if let Ok(rotation) = value.parse::<i32>() {
+                            entry.rotation = Some(rotation);
+                        }
+                    }
+                    "crop" => {
+                        if let Some((left, top, right, bottom)) = parse_crop(value) {
+                            entry.crop = Some((left, top, right, bottom));
+                        }
+                    }
+                    "color" => {
+                        if let Some((r, g, b)) = parse_color(value) {
+                            entry.color = Some((r, g, b));
+                        }
+                    }
+                    _ => {
+                        // Clave desconocida: ignorar (RF-41)
+                    }
+                }
+            }
+        }
+
+        Ok(PicasaMetadata { entries })
+    }
+
+    /// Obtiene los metadatos de un archivo por su nombre.
+    pub fn get(&self, file_name: &str) -> Option<&PicasaImageMetadata> {
+        self.entries.get(file_name)
+    }
+
+    /// Indica si no hay entradas cargadas.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Parsea un valor de recorte "left,top,right,bottom".
+fn parse_crop(value: &str) -> Option<(i32, i32, i32, i32)> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let left = parts[0].trim().parse::<i32>().ok()?;
+    let top = parts[1].trim().parse::<i32>().ok()?;
+    let right = parts[2].trim().parse::<i32>().ok()?;
+    let bottom = parts[3].trim().parse::<i32>().ok()?;
+    Some((left, top, right, bottom))
+}
+
+/// Parsea un valor de color "r,g,b" con valores entre 0.0 y 1.0.
+fn parse_color(value: &str) -> Option<(f32, f32, f32)> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let r = parts[0].trim().parse::<f32>().ok()?;
+    let g = parts[1].trim().parse::<f32>().ok()?;
+    let b = parts[2].trim().parse::<f32>().ok()?;
+    Some((r, g, b))
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::files::{FileInfo, FolderInfo, FolderListing};
+    use crate::files::{FileInfo, FolderInfo, FolderListing, PicasaMetadata};
     use crate::shell::explorer::ShellFolder;
     use std::ffi::OsString;
     use std::fs;
@@ -799,5 +952,121 @@ mod tests {
         let listing = FolderListing::from_path(temp_dir.path()).unwrap();
         // No hay imágenes, current_index es None
         assert_eq!(*listing.current_index(), None);
+    }
+
+    // --- Tests de T11: lectura de .picasa.ini por carpeta (RF-37, RF-41) ---
+
+    #[test]
+    fn picasa_ini_reads_metadata_per_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[foto.jpg]
+title=Leyenda de prueba
+rating=5
+rotation=90
+crop=10,20,100,100
+color=0.5,0.5,0.5
+"#,
+        )
+        .unwrap();
+
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        let foto = metadata.get("foto.jpg").unwrap();
+
+        assert_eq!(foto.title.as_deref(), Some("Leyenda de prueba"));
+        assert_eq!(foto.rating, Some(5));
+        assert_eq!(foto.rotation, Some(90));
+        assert_eq!(foto.crop, Some((10, 20, 100, 100)));
+        assert_eq!(foto.color, Some((0.5, 0.5, 0.5)));
+    }
+
+    #[test]
+    fn picasa_ini_missing_file_returns_defaults() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        assert!(metadata.is_empty());
+    }
+
+    #[test]
+    fn picasa_ini_corrupt_is_ignored() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            "esto no es un ini válido {{{",
+        )
+        .unwrap();
+
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        assert!(metadata.is_empty());
+    }
+
+    #[test]
+    fn picasa_ini_unknown_keys_are_ignored() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[foto.jpg]
+clave_desconocida=valor
+title=Leyenda
+"#,
+        )
+        .unwrap();
+
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        let foto = metadata.get("foto.jpg").unwrap();
+        assert_eq!(foto.title.as_deref(), Some("Leyenda"));
+    }
+
+    #[test]
+    fn picasa_ini_invalid_values_are_ignored() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[foto.jpg]
+rating=not_a_number
+rotation=not_a_number
+crop=invalid
+color=invalid
+title=Leyenda válida
+"#,
+        )
+        .unwrap();
+
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        let foto = metadata.get("foto.jpg").unwrap();
+        assert_eq!(foto.title.as_deref(), Some("Leyenda válida"));
+        assert_eq!(foto.rating, None);
+        assert_eq!(foto.rotation, None);
+        assert_eq!(foto.crop, None);
+        assert_eq!(foto.color, None);
+    }
+
+    #[test]
+    fn picasa_ini_multiple_files() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join(".picasa.ini"),
+            r#"[a.jpg]
+title=Primera
+rating=3
+
+[b.jpg]
+title=Segunda
+rating=7
+rotation=180
+"#,
+        )
+        .unwrap();
+
+        let metadata = PicasaMetadata::load(temp_dir.path()).unwrap();
+        let a = metadata.get("a.jpg").unwrap();
+        let b = metadata.get("b.jpg").unwrap();
+
+        assert_eq!(a.title.as_deref(), Some("Primera"));
+        assert_eq!(a.rating, Some(3));
+        assert_eq!(b.title.as_deref(), Some("Segunda"));
+        assert_eq!(b.rating, Some(7));
+        assert_eq!(b.rotation, Some(180));
     }
 }

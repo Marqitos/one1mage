@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 186 tests pasan, 0 fallan.
+- `cargo test`: 192 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -49,11 +49,11 @@ Fecha: 2026-12-28
 | RF-34 | Test de precarga en segundo plano de vecinas | ok |
 | RF-35 | Test de primer pintado desde caché al navegar | ok |
 | RF-36 | Test de detención en primera y última imagen | ok |
-| RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | pendiente |
+| RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | ok |
 | RF-38 | Test de `1mage.xml` por carpeta, creado/actualizado desde UI | pendiente |
 | RF-39 | Test de precedencia de `1mage.xml` sobre `.picasa.ini` | pendiente |
 | RF-40 | Test de guardado de cambios de usuario en `1mage.xml` | pendiente |
-| RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | pendiente |
+| RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | ok |
 | RF-42 | Test de `desktop.ini`: `LocalizedResourceName` con expansión de variables | pendiente |
 | RF-43 | Test de `desktop.ini`: `InfoTip` mostrado en interfaz | pendiente |
 | RF-44 | Test de oferta de optimizar carpeta para imágenes (mayoría de imágenes) | pendiente |
@@ -112,11 +112,11 @@ Fecha: 2026-12-28
 | RF-34 | Test de precarga en segundo plano de vecinas | pendiente |
 | RF-35 | Test de primer pintado desde caché al navegar | pendiente |
 | RF-36 | Test de detención en primera y última imagen | pendiente |
-| RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | pendiente |
+| RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | ok |
 | RF-38 | Test de `1mage.xml` por carpeta, creado/actualizado desde UI | pendiente |
 | RF-39 | Test de precedencia de `1mage.xml` sobre `.picasa.ini` | pendiente |
 | RF-40 | Test de guardado de cambios de usuario en `1mage.xml` | pendiente |
-| RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | pendiente |
+| RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | ok |
 | RF-42 | Test de `desktop.ini`: `LocalizedResourceName` con expansión de variables | pendiente |
 | RF-43 | Test de `desktop.ini`: `InfoTip` mostrado en interfaz | pendiente |
 | RF-44 | Test de oferta de optimizar carpeta para imágenes (mayoría de imágenes) | pendiente |
