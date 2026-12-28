@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 183 tests pasan, 0 fallan.
+- `cargo test`: 186 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -46,7 +46,7 @@ Fecha: 2026-12-28
 | RF-31 | Test de imagen actual situada en el orden de navegación | ok |
 | RF-32 | Test de botón siguiente / flecha derecha | ok |
 | RF-33 | Test de botón anterior / flecha izquierda | ok |
-| RF-34 | Test de precarga en segundo plano de vecinas | pendiente |
+| RF-34 | Test de precarga en segundo plano de vecinas | ok |
 | RF-35 | Test de primer pintado desde caché al navegar | ok |
 | RF-36 | Test de detención en primera y última imagen | ok |
 | RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | pendiente |

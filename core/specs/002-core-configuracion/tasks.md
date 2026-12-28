@@ -80,7 +80,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de next/previous, primera y última imagen se mantienen
   en verde.
 
-- [ ] T10. Precarga en segundo plano de preview y miniatura de vecinas
+- [x] T10. Precarga en segundo plano de preview y miniatura de vecinas
   (siguiente y anterior) en `src/app/viewer.rs` y
   `src/app/background_loader.rs`.
   (RF-34, RF-35)

@@ -290,6 +290,119 @@ impl BackgroundImageLoader {
             );
         });
     }
+
+    /// Carga solo la vista previa escalada de un vecino (siguiente/anterior)
+    /// en segundo plano, sin enviar la imagen completa.
+    ///
+    /// Se usa para precargar vecinas de navegación (RF-34). Si existe una
+    /// preview cacheada válida se envía como primer mensaje; si no, se
+    /// decodifica una versión escalada. Nunca se envía `LoadMessage::Complete`.
+    #[allow(dead_code)]
+    pub fn begin_load_neighbor(
+        &self,
+        file_info: &FileInfo,
+        preview_width: u32,
+        preview_height: u32,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
+    ) {
+        let file_info = file_info.clone();
+        let mut service = AppService::new(&self.config);
+        let hwnd_value = hwnd.0 as isize;
+
+        std::thread::spawn(move || {
+            // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
+            // posting the load-message notification to the owning UI thread.
+            let hwnd = HWND(hwnd_value as *mut c_void);
+            let path_display = file_info.path().to_string_lossy().to_string();
+
+            info!("Precarga de vecino iniciada: '{}'", path_display);
+
+            let read_start = Instant::now();
+            let (mut file, prefix, prefix_len) = match read_file_prefix(&file_info) {
+                Ok(result) => result,
+                Err(error) => {
+                    warn!("no se pudo leer vecino '{}': {error}", path_display);
+                    return;
+                }
+            };
+            info!(
+                "Lectura de prefijo vecino ({} bytes) completada en {:?}",
+                prefix_len,
+                read_start.elapsed()
+            );
+
+            let hash64k_start = Instant::now();
+            let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
+            info!("Hash 64K vecino calculado en {:?}", hash64k_start.elapsed());
+
+            let candidate = service.database().get_by_partial(&file_info, &hash64k);
+            if let Some(candidate) = &candidate {
+                debug!(
+                    "Candidato probable encontrado para vecino '{}': {}",
+                    path_display, candidate.hash
+                );
+
+                // Preview cacheada como primer pintado del vecino
+                let cache = service.storage().cache();
+                let (cached_width, cached_height) = fit_dimensions(
+                    candidate.width,
+                    candidate.height,
+                    preview_width,
+                    preview_height,
+                );
+                let cached = cache.cached_preview(&candidate.hash, cached_width, cached_height);
+                if let Some(image) = cached {
+                    debug!(
+                        "Preview cacheada enviada como precarga de vecino para '{}'",
+                        path_display
+                    );
+                    let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image));
+                    return;
+                }
+            }
+
+            // Miniatura transitoria de Windows como primer pintado del vecino
+            if let Some(thumb) = crate::storage::request_windows_thumbnail(&file_info.path(), 256)
+                && let Some(image) = thumb.to_rgba_image()
+            {
+                let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image));
+                return;
+            }
+
+            // Decodificación escalada del vecino sin caché previa
+            let read_full_start = Instant::now();
+            let mut bytes = prefix;
+            if let Err(error) = file.read_to_end(&mut bytes) {
+                warn!("no se pudo leer vecino '{}': {error}", path_display);
+                return;
+            }
+            info!(
+                "Lectura completa vecino completada en {:?}",
+                read_full_start.elapsed()
+            );
+
+            let bytes = Arc::<[u8]>::from(bytes);
+            let decode_scaled_start = Instant::now();
+            let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
+                Ok(image) => image,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar la vista previa del vecino '{}': {error}",
+                        path_display
+                    );
+                    return;
+                }
+            };
+            info!(
+                "Vista previa escalada del vecino decodificada en {:?}",
+                decode_scaled_start.elapsed()
+            );
+            let _ = send_message(&sender, hwnd, LoadMessage::Scaled(scaled));
+
+            info!("Precarga de vecino completada para '{}'", path_display);
+        });
+    }
 }
 
 #[cfg(test)]
@@ -658,5 +771,102 @@ mod tests {
 
         let bytes = std::fs::read(&preview_path).unwrap();
         assert!(!bytes.is_empty() && bytes.len().is_multiple_of(4));
+    }
+
+    // --- Tests de T10: precarga en segundo plano de vecinas (RF-34, RF-35) ---
+
+    #[test]
+    fn begin_load_neighbor_sends_scaled_preview_for_neighbor() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let neighbor = temp_dir.path().join("neighbor.jpg");
+        std::fs::copy(&fixture, &neighbor).unwrap();
+        let file_info = FileInfo::from_path(&neighbor).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_neighbor(&file_info, 200, 200, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match message {
+            LoadMessage::Scaled(image) => {
+                assert!(image.width() > 0);
+                assert!(image.height() > 0);
+                assert!(image.width() <= 200);
+                assert!(image.height() <= 200);
+            }
+            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba una vista previa escalada del vecino")
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_neighbor_uses_cached_preview_when_available() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash, 200, 132);
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_neighbor(&file_info, 200, 200, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match message {
+            LoadMessage::Scaled(image) => {
+                assert_eq!(image.dimensions(), (200, 132));
+            }
+            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la preview cacheada del vecino como primer mensaje")
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_neighbor_does_not_send_complete_for_neighbor() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let neighbor = temp_dir.path().join("neighbor.jpg");
+        std::fs::copy(&fixture, &neighbor).unwrap();
+        let file_info = FileInfo::from_path(&neighbor).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_neighbor(&file_info, 200, 200, HWND::default(), sender);
+
+        let mut saw_complete = false;
+        let mut saw_scaled = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            match message {
+                LoadMessage::Scaled(_) => saw_scaled = true,
+                LoadMessage::Complete(_) => saw_complete = true,
+                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+            }
+        }
+        assert!(saw_scaled, "se esperaba al menos una vista previa escalada");
+        assert!(
+            !saw_complete,
+            "no se esperaba imagen completa para un vecino"
+        );
     }
 }
