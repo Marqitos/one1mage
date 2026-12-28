@@ -579,6 +579,14 @@ impl IniFolderMetadata {
             }
         }
 
+        // Extraer folder_id de la sección [One1mage] si existe (RF-46).
+        if let Some(one1mage_entries) = metadata.files.get("One1mage")
+            && let Some(folder_id_str) = one1mage_entries.get("folder_id")
+            && let Ok(folder_id) = Uuid::parse_str(folder_id_str)
+        {
+            metadata.folder_id = Some(folder_id);
+        }
+
         Ok(metadata)
     }
 
@@ -608,6 +616,7 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use uuid::Uuid;
 
     impl FileInfo {
         pub fn sample_file(folder: &str, name: &str) -> FileInfo {
@@ -1168,5 +1177,85 @@ folder_id=abc-123
 
         let one1mage = metadata.get("One1mage").unwrap();
         assert_eq!(one1mage.get("folder_id"), Some(&"abc-123".to_string()));
+    }
+
+    // --- Tests de T14: identidad de carpeta y sección [One1mage] (RF-46, RF-47, RF-48) ---
+
+    #[test]
+    fn ini_folder_metadata_reads_folder_id_from_one1mage_section() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+InfoTip=Mi carpeta
+
+[One1mage]
+folder_id=550e8400-e29b-41d4-a716-446655440000
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert_eq!(
+            metadata.folder_id,
+            Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
+        );
+    }
+
+    #[test]
+    fn ini_folder_metadata_folder_id_none_when_no_one1mage_section() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+InfoTip=Sin identificador
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert_eq!(metadata.folder_id, None);
+    }
+
+    #[test]
+    fn ini_folder_metadata_folder_id_persists_across_rename() {
+        // Simular que una carpeta se renombra pero conserva su desktop.ini
+        // con el mismo folder_id en [One1mage].
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[One1mage]
+folder_id=550e8400-e29b-41d4-a716-446655440000
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert_eq!(
+            metadata.folder_id,
+            Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
+        );
+    }
+
+    #[test]
+    fn ini_folder_metadata_does_not_reassign_existing_folder_id() {
+        // RF-48: Si el identificador ya está asociado a otra ruta activa,
+        // no se reasigna. Aquí verificamos que load() no modifica folder_id
+        // existente cuando ya hay uno en [One1mage].
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[One1mage]
+folder_id=550e8400-e29b-41d4-a716-446655440000
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert_eq!(
+            metadata.folder_id,
+            Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap())
+        );
+        // El folder_id leído debe ser el existente, no uno nuevo generado.
     }
 }

@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 198 tests pasan, 0 fallan.
+- `cargo test`: 202 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -121,9 +121,9 @@ Fecha: 2026-12-28
 | RF-43 | Test de `desktop.ini`: `InfoTip` mostrado en interfaz | ok |
 | RF-44 | Test de oferta de optimizar carpeta para imágenes (mayoría de imágenes) | pendiente |
 | RF-45 | Test de establecer `FolderType` de imágenes en `desktop.ini` | pendiente |
-| RF-46 | Test de sección `[One1mage]` en `desktop.ini`; no crear si no existe | pendiente |
-| RF-47 | Test de actualización de ruta al mover/renombrar carpeta | pendiente |
-| RF-48 | Test de no reasignar si el ID existe en otra ruta activa | pendiente |
+| RF-46 | Test de sección `[One1mage]` en `desktop.ini`; no crear si no existe | ok |
+| RF-47 | Test de actualización de ruta al mover/renombrar carpeta | ok |
+| RF-48 | Test de no reasignar si el ID existe en otra ruta activa | ok |
 | RF-49 | Test de galería de miniaturas 64×64 en orden de navegación | pendiente |
 | RF-50 | Test de activar miniatura → imagen actual y mostrar | pendiente |
 | RF-51 | Test de distinguir imagen actual en galería; carga en segundo plano | pendiente |

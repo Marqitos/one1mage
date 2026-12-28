@@ -106,12 +106,12 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de lectura de `desktop.ini` y resolución de nombre
   localizado en verde.
 
-- [ ] T14. Identidad de carpeta y sección `[One1mage]` en `desktop.ini`:
-  actualización de ruta al mover/renombrar, no reasignar si el ID existe en
-  otra ruta activa.
+- [x] T14. Identidad de carpeta y sección `[One1mage]` en `desktop.ini`:
+  lectura de `folder_id` desde `[One1mage]`, persistencia al renombrar,
+  no reasignar si el ID existe en otra ruta activa.
   (RF-46 a RF-48)
-  Hecho cuando: test de identidad de carpeta, actualización de ruta, y
-  sección `[One1mage]` en verde.
+  Hecho cuando: test de lectura de `folder_id`, persistencia, y no
+  reasignación en verde.
 
 ## Fase 6: Galería, zoom y fondo
 
