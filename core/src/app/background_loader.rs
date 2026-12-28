@@ -297,8 +297,10 @@ mod tests {
     use super::*;
     use crate::app::app_config::AppConfig;
     use log::LevelFilter;
+    use std::env;
     use std::path::PathBuf;
     use std::time::Duration;
+    use tempfile::tempdir;
 
     #[test]
     fn read_prefix_leaves_the_remaining_file_bytes_unread() {
@@ -576,6 +578,44 @@ mod tests {
         assert!(
             saw_complete,
             "se esperaba la imagen completa a pesar del fallo de caché"
+        );
+    }
+
+    #[test]
+    fn missing_windows_thumbnail_does_not_block_image() {
+        let temp_dir = tempdir().unwrap();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let copied = temp_dir.path().join("no-thumb.jpg");
+        std::fs::copy(&fixture, &copied).unwrap();
+        let file_info = FileInfo::from_path(&copied).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
+
+        // La imagen debe mostrarse aunque Windows no tenga miniatura en caché (RF-24, RF-31).
+        let mut saw_complete = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            match message {
+                LoadMessage::Complete(_) => {
+                    saw_complete = true;
+                    break;
+                }
+                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+                LoadMessage::Scaled(_) => continue,
+            }
+        }
+        assert!(
+            saw_complete,
+            "se esperaba la imagen completa aunque no haya miniatura de Windows"
         );
     }
 

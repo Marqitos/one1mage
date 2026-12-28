@@ -61,7 +61,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de fallo de escritura en caché no bloquea la imagen y
   deja aviso en registro en verde.
 
-- [ ] T7. Miniatura desde caché de Windows: continuar sin miniatura si Windows
+- [x] T7. Miniatura desde caché de Windows: continuar sin miniatura si Windows
   no la proporciona; logging explícito.
   (RF-24, RF-31)
   Hecho cuando: test de ausencia de miniatura de Windows no bloquea la imagen
