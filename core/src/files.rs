@@ -556,4 +556,106 @@ mod tests {
         assert_eq!(files[1].name(), OsString::from("image2.jpg"));
         assert_eq!(files[2].name(), OsString::from("image10.jpg"));
     }
+
+    // --- Tests de T8: carga y orden de imágenes de la carpeta (RF-29, RF-30) ---
+
+    #[test]
+    fn folder_listing_only_collects_supported_image_extensions() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        // Archivos soportados
+        fs::write(temp_dir.path().join("photo.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("photo.png"), b"fake png").unwrap();
+        // Archivos no soportados (deben ignorarse)
+        fs::write(temp_dir.path().join("photo.gif"), b"fake gif").unwrap();
+        fs::write(temp_dir.path().join("photo.txt"), b"fake txt").unwrap();
+        fs::write(temp_dir.path().join("photo.bmp"), b"fake bmp").unwrap();
+        fs::write(temp_dir.path().join("1mage.xml"), b"<xml/>").unwrap();
+        fs::write(temp_dir.path().join("desktop.ini"), b"[info]").unwrap();
+
+        let listing = FolderListing::from_path(temp_dir.path()).unwrap();
+
+        let names: Vec<_> = listing
+            .files()
+            .map(|f| f.name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&"photo.jpg".to_string()));
+        assert!(names.contains(&"photo.png".to_string()));
+        assert!(!names.iter().any(|n| n.ends_with(".gif")));
+        assert!(!names.iter().any(|n| n.ends_with(".txt")));
+        assert!(!names.iter().any(|n| n.ends_with(".bmp")));
+        assert!(!names.iter().any(|n| n.ends_with(".xml")));
+        assert!(!names.iter().any(|n| n.ends_with(".ini")));
+        assert!(!listing.used_explorer_order());
+    }
+
+    #[test]
+    fn folder_listing_from_file_info_selects_the_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("b.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("c.jpg"), b"fake jpg").unwrap();
+
+        let target = temp_dir.path().join("b.jpg");
+        let listing = FolderListing::from_path(&target).unwrap();
+
+        assert_eq!(listing.current_index(), &Some(1));
+        assert_eq!(listing.files().count(), 3);
+        assert_eq!(
+            listing.files().nth(1).unwrap().name(),
+            OsString::from("b.jpg")
+        );
+    }
+
+    #[test]
+    fn folder_listing_uses_explorer_order_when_available() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("z.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("a.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("m.jpg"), b"fake jpg").unwrap();
+
+        // Simular orden del Explorador: z, m, a (no alfabético)
+        let explorer_order = vec![
+            OsString::from("z.jpg"),
+            OsString::from("m.jpg"),
+            OsString::from("a.jpg"),
+        ];
+
+        let mut files = vec![
+            FileInfo::sample_file(temp_dir.path().to_str().unwrap(), "a.jpg"),
+            FileInfo::sample_file(temp_dir.path().to_str().unwrap(), "m.jpg"),
+            FileInfo::sample_file(temp_dir.path().to_str().unwrap(), "z.jpg"),
+        ];
+
+        let index = FileInfo::sort(
+            &mut files,
+            Some(&explorer_order),
+            Some(FileInfo::sample_file(
+                temp_dir.path().to_str().unwrap(),
+                "m.jpg",
+            )),
+        );
+
+        assert_eq!(index, Some(1));
+        assert_eq!(files[0].name(), OsString::from("z.jpg"));
+        assert_eq!(files[1].name(), OsString::from("m.jpg"));
+        assert_eq!(files[2].name(), OsString::from("a.jpg"));
+    }
+
+    #[test]
+    fn folder_listing_falls_back_to_natural_order_without_explorer() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("image10.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("image2.jpg"), b"fake jpg").unwrap();
+        fs::write(temp_dir.path().join("image1.jpg"), b"fake jpg").unwrap();
+
+        let listing = FolderListing::from_path(temp_dir.path()).unwrap();
+
+        let names: Vec<_> = listing
+            .files()
+            .map(|f| f.name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["image1.jpg", "image2.jpg", "image10.jpg"]);
+        assert!(!listing.used_explorer_order());
+    }
 }

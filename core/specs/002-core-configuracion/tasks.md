@@ -69,7 +69,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 4: Navegación por carpeta
 
-- [ ] T8. Carga y orden de imágenes compatibles de la carpeta: solo extensiones
+- [x] T8. Carga y orden de imágenes compatibles de la carpeta: solo extensiones
   soportadas, orden del Explorador si existe, fallback a nombre natural.
   (RF-29, RF-30)
   Hecho cuando: test de filtrado de imágenes y orden natural/Explorador en verde.

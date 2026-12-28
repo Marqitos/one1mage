@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 172 tests pasan, 0 fallan.
+- `cargo test`: 177 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -41,8 +41,8 @@ Fecha: 2026-12-28
 | RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | ok |
 | RF-27 | Test de que no hay límite de tamaño ni limpieza de caché | pendiente |
 | RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
-| RF-29 | Test de cargar solo imágenes compatibles de la carpeta | pendiente |
-| RF-30 | Test de orden del Explorador o nombre natural | pendiente |
+| RF-29 | Test de cargar solo imágenes compatibles de la carpeta | ok |
+| RF-30 | Test de orden del Explorador o nombre natural | ok |
 | RF-31 | Test de imagen actual situada en el orden de navegación | pendiente |
 | RF-32 | Test de botón siguiente / flecha derecha | pendiente |
 | RF-33 | Test de botón anterior / flecha izquierda | pendiente |
@@ -104,8 +104,8 @@ Fecha: 2026-12-28
 | RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | ok |
 | RF-27 | Test de que no hay límite de tamaño ni limpieza de caché | pendiente |
 | RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
-| RF-29 | Test de cargar solo imágenes compatibles de la carpeta | pendiente |
-| RF-30 | Test de orden del Explorador o nombre natural | pendiente |
+| RF-29 | Test de cargar solo imágenes compatibles de la carpeta | ok |
+| RF-30 | Test de orden del Explorador o nombre natural | ok |
 | RF-31 | Test de imagen actual situada en el orden de navegación | pendiente |
 | RF-32 | Test de botón siguiente / flecha derecha | pendiente |
 | RF-33 | Test de botón anterior / flecha izquierda | pendiente |
