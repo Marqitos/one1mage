@@ -4,7 +4,7 @@ Fecha: 2026-12-28
 
 ## Resultado
 
-- `cargo test`: 192 tests pasan, 0 fallan.
+- `cargo test`: 194 tests pasan, 0 fallan.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - Demo manual: pendiente.
@@ -117,7 +117,7 @@ Fecha: 2026-12-28
 | RF-39 | Test de precedencia de `1mage.xml` sobre `.picasa.ini` | pendiente |
 | RF-40 | Test de guardado de cambios de usuario en `1mage.xml` | pendiente |
 | RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | ok |
-| RF-42 | Test de `desktop.ini`: `LocalizedResourceName` con expansión de variables | pendiente |
+| RF-42 | Test de `desktop.ini`: `LocalizedResourceName` con expansión de variables | ok |
 | RF-43 | Test de `desktop.ini`: `InfoTip` mostrado en interfaz | pendiente |
 | RF-44 | Test de oferta de optimizar carpeta para imágenes (mayoría de imágenes) | pendiente |
 | RF-45 | Test de establecer `FolderType` de imágenes en `desktop.ini` | pendiente |

@@ -88,10 +88,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 5: Metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
 
-- [x] T11. Lectura de `.picasa.ini` por carpeta: leyenda, valoración,
-  rotación, recorte y color; aplicación al mostrar cada imagen.
-  (RF-37, RF-41)
-  Hecho cuando: test de lectura de `.picasa.ini` y aplicación de metadatos en verde.
+- [x] T11. Lectura de `.picasa.ini` y `desktop.ini` por carpeta: metadatos
+  por archivo como pares clave-valor genéricos (`HashMap<String, String>`),
+  sin validación estricta de tipos. Claves/valores vacíos ignorados.
+  (RF-37, RF-41, RF-42)
+  Hecho cuando: test de lectura de `.picasa.ini` y `desktop.ini` en verde.
 
 - [ ] T12. Lectura y escritura de `1mage.xml` por carpeta: precedencia sobre
   `.picasa.ini`; guardado de cambios de usuario sin modificar el original.
