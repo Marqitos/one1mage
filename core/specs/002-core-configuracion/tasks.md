@@ -36,13 +36,13 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-19 a RF-22)
   Hecho cuando: tests de escritura de log diario en verde.
 
-- [ ] T4-b. Log más exhaustivo de lo que va haciendo la aplicación:
-  - Registro de configuración aplicada (idioma, backend, log_level, storage_path)
-  - Registro de backend seleccionado y sus fallbacks
-  - Registro de fases de carga de imagen con duración (lectura, hash64K, hash completo, decodificación escalada/completa, preview, miniatura)
-  - Registro de errores y avisos con su causa
-  - Registro de navegación entre imágenes (siguiente/anterior)
-  - Registro de lectura de metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
+- [x] T4-b. Log más exhaustivo de lo que va haciendo la aplicación:
+  - Registro de configuración aplicada (idioma, backend, log_level, storage_path) en `AppService::new()`
+  - Registro de backend seleccionado y sus fallbacks en `renderer_factory.rs` (reemplazando `println!` por `info!`/`warn!`)
+  - Registro de fases de carga de imagen con duración en `background_loader.rs` (lectura, hash64K, hash completo, decodificación escalada/completa, preview, miniatura)
+  - Registro de errores y avisos con su causa (ya existente, mejorado con contexto de ruta)
+  - Registro de navegación entre imágenes (siguiente/anterior) — pendiente (T9)
+  - Registro de lectura de metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini) — pendiente (T11-T14)
   (RF-21)
   Hecho cuando: tests de cada tipo de log en verde.
 

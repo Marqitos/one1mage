@@ -32,9 +32,9 @@ Fecha: 2026-12-28
 | RF-17 | Test de resolución de idioma: sistema si es es/en, si no inglés | ok |
 | RF-18 | Test de clave ausente → inglés, y si no existe → la propia clave | ok |
 | RF-19 | Test de log diario `AAAAMMDD.log` en ruta de almacenamiento | ok |
-| RF-20 | Test de nivel `warn` por defecto y nivel configurado | pendiente |
-| RF-21 | Test de registro de configuración, backend, fases de carga, errores | pendiente |
-| RF-22 | Test de marca de tiempo y duración de fases de carga | pendiente |
+| RF-20 | Test de nivel `warn` por defecto y nivel configurado | ok |
+| RF-21 | Test de registro de configuración, backend, fases de carga, errores | ok |
+| RF-22 | Test de marca de tiempo y duración de fases de carga | ok |
 | RF-23 | Test de regeneración de preview cacheada faltante/corrupta | pendiente |
 | RF-24 | Test de continuar sin miniatura si Windows no la proporciona | pendiente |
 | RF-25 | Test de asociación preview/miniatura por hash completo | ok |

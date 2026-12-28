@@ -1,11 +1,12 @@
 //! Background image loading service
 
 use image::RgbaImage;
-use log::{debug, warn};
+use log::{debug, info, warn};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read};
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -90,22 +91,36 @@ impl BackgroundImageLoader {
             // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
             // posting the load-message notification to the owning UI thread.
             let hwnd = HWND(hwnd_value as *mut c_void);
+            let load_start = Instant::now();
+            let path_display = file_info.path().to_string_lossy().to_string();
+
+            info!("Carga iniciada: '{}'", path_display);
+
+            let read_start = Instant::now();
             let (mut file, prefix, prefix_len) = match read_file_prefix(&file_info) {
                 Ok(result) => result,
                 Err(error) => {
-                    warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                    warn!("no se pudo leer '{}': {error}", path_display);
                     invalid_format(&sender, hwnd);
                     return;
                 }
             };
+            info!(
+                "Lectura de prefijo ({} bytes) completada en {:?}",
+                prefix_len,
+                read_start.elapsed()
+            );
+
+            let hash64k_start = Instant::now();
             let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
+            info!("Hash 64K calculado en {:?}", hash64k_start.elapsed());
+
             let candidate = service.database().get_by_partial(&file_info, &hash64k);
             let mut sent_first_paint = false;
             if let Some(candidate) = &candidate {
                 debug!(
                     "Candidato probable encontrado para '{}': {}",
-                    file_info.path().display(),
-                    candidate.hash
+                    path_display, candidate.hash
                 );
 
                 // First paint from cache while the original is decoded
@@ -121,7 +136,7 @@ impl BackgroundImageLoader {
                 if let Some(image) = cached {
                     debug!(
                         "Preview cacheada enviada como primer pintado para '{}'",
-                        file_info.path().display()
+                        path_display
                     );
                     if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
                         return;
@@ -144,45 +159,59 @@ impl BackgroundImageLoader {
                 }
             }
 
+            let read_full_start = Instant::now();
             let mut bytes = prefix;
             if let Err(error) = file.read_to_end(&mut bytes) {
-                warn!("no se pudo leer '{}': {error}", file_info.path().display());
+                warn!("no se pudo leer '{}': {error}", path_display);
                 invalid_format(&sender, hwnd);
                 return;
             }
+            info!(
+                "Lectura completa completada en {:?}",
+                read_full_start.elapsed()
+            );
+
             let bytes = Arc::<[u8]>::from(bytes);
             let hash_bytes = Arc::clone(&bytes);
+            let hash_full_start = Instant::now();
             let hash_thread = std::thread::spawn(move || SHA256::from_slice(hash_bytes.as_ref()));
 
+            let decode_scaled_start = Instant::now();
             let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
                 Ok(image) => image,
                 Err(error) => {
                     warn!(
                         "no se pudo decodificar la vista previa de '{}': {error}",
-                        file_info.path().display()
+                        path_display
                     );
                     let _ = hash_thread.join();
                     invalid_format(&sender, hwnd);
                     return;
                 }
             };
+            info!(
+                "Vista previa escalada decodificada en {:?}",
+                decode_scaled_start.elapsed()
+            );
             if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled)) {
                 let _ = hash_thread.join();
                 return;
             }
 
+            let decode_full_start = Instant::now();
             let (complete, width, height) = match decode_full(&bytes) {
                 Ok(decoded) => decoded,
                 Err(error) => {
-                    warn!(
-                        "no se pudo decodificar '{}': {error}",
-                        file_info.path().display()
-                    );
+                    warn!("no se pudo decodificar '{}': {error}", path_display);
                     let _ = hash_thread.join();
                     invalid_format(&sender, hwnd);
                     return;
                 }
             };
+            info!(
+                "Imagen completa decodificada en {:?}",
+                decode_full_start.elapsed()
+            );
             let full_hash = match hash_thread.join() {
                 Ok(hash) => hash,
                 Err(_) => {
@@ -190,6 +219,7 @@ impl BackgroundImageLoader {
                     return;
                 }
             };
+            info!("Hash completo calculado en {:?}", hash_full_start.elapsed());
 
             let image_info = ImageInfo {
                 file: file_info.clone(),
@@ -203,7 +233,7 @@ impl BackgroundImageLoader {
             if let Err(error) = database.store_image_file(&image_info) {
                 warn!(
                     "no se pudo guardar la asociación de '{}': {error}",
-                    file_info.path().display()
+                    path_display
                 );
             }
 
@@ -219,6 +249,7 @@ impl BackgroundImageLoader {
                 preview_width,
                 preview_height,
             );
+            let save_preview_start = Instant::now();
             if !cache.has_usable_cached_preview(&full_hash, preview_width, preview_height) {
                 let preview = image::imageops::resize(
                     &complete_for_preview,
@@ -229,13 +260,15 @@ impl BackgroundImageLoader {
                 if let Err(error) = cache.save_preview(&full_hash, &preview) {
                     warn!(
                         "no se pudo guardar la vista previa de '{}': {error}",
-                        file_info.path().display()
+                        path_display
                     );
                 }
             }
+            info!("Preview guardada en {:?}", save_preview_start.elapsed());
 
             // Gallery thumbnail (64x64), requested fresh for saving:
             // the transient 256x256 preview above is never cached.
+            let save_thumb_start = Instant::now();
             let thumbnail_to_save =
                 crate::storage::request_windows_thumbnail(&file_info.path(), 64);
             if let Some(thumb) = thumbnail_to_save
@@ -245,9 +278,16 @@ impl BackgroundImageLoader {
             {
                 warn!(
                     "no se pudo guardar la miniatura de '{}': {error}",
-                    file_info.path().display()
+                    path_display
                 );
             }
+            info!("Miniatura guardada en {:?}", save_thumb_start.elapsed());
+
+            info!(
+                "Carga completada para '{}' en {:?}",
+                path_display,
+                load_start.elapsed()
+            );
         });
     }
 }

@@ -5,6 +5,8 @@ use crate::display::DisplayConfig;
 use crate::display::GdiRenderer;
 use crate::renderer::{Renderer, RendererFactory as RendererFactoryTrait};
 use image::RgbaImage;
+use log::{info, warn};
+use std::time::Instant;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -21,8 +23,10 @@ impl DisplayRendererFactory {
         dpi: u32,
         image: RgbaImage,
     ) -> Result<Box<dyn Renderer>> {
+        let start = Instant::now();
+
         if config.force_software {
-            println!("Display: Forzando renderizado por software (GDI)");
+            info!("Backend: forzando renderizado por software (GDI)");
             return Ok(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?));
         }
 
@@ -31,7 +35,7 @@ impl DisplayRendererFactory {
             config.preferred_backend,
             DisplayBackend::Direct2DComposition
         ) {
-            println!("Display: Intentando Direct2D con DirectComposition...");
+            info!("Backend: intentando Direct2D con DirectComposition...");
             if let Ok(renderer) = RendererFactoryTrait::try_create_direct2d_with_composition(
                 hwnd,
                 width,
@@ -40,12 +44,13 @@ impl DisplayRendererFactory {
                 image.clone(),
                 true,
             ) {
-                println!("Display: Direct2D con DirectComposition creado exitosamente");
+                info!(
+                    "Backend: Direct2D con DirectComposition creado en {:?}",
+                    start.elapsed()
+                );
                 return Ok(Box::new(renderer));
             }
-            println!(
-                "Display: Direct2D con DirectComposition no disponible, intentando fallback..."
-            );
+            warn!("Backend: Direct2D con DirectComposition no disponible, intentando fallback...");
         }
 
         // Try Direct2D without Composition
@@ -53,7 +58,7 @@ impl DisplayRendererFactory {
             config.preferred_backend,
             DisplayBackend::Direct2D | DisplayBackend::Direct2DComposition
         ) {
-            println!("Display: Intentando Direct2D sin DirectComposition...");
+            info!("Backend: intentando Direct2D sin DirectComposition...");
             if let Ok(renderer) = RendererFactoryTrait::try_create_direct2d_with_composition(
                 hwnd,
                 width,
@@ -62,14 +67,14 @@ impl DisplayRendererFactory {
                 image.clone(),
                 false,
             ) {
-                println!("Display: Direct2D creado exitosamente");
+                info!("Backend: Direct2D creado en {:?}", start.elapsed());
                 return Ok(Box::new(renderer));
             }
-            println!("Display: Direct2D no disponible, intentando GDI...");
+            warn!("Backend: Direct2D no disponible, intentando GDI...");
         }
 
         // Fallback to GDI
-        println!("Display: Usando fallback GDI/GDI+");
+        info!("Backend: usando fallback GDI/GDI+");
         Ok(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?))
     }
 
