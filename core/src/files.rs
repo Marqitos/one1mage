@@ -1094,4 +1094,79 @@ title=Mi foto
         assert_eq!(metadata.get_value("foto.jpg", "inexistente"), None);
         assert_eq!(metadata.get_value("otro.jpg", "title"), None);
     }
+
+    // --- Tests de T13: lectura de desktop.ini (RF-42, RF-43) ---
+
+    #[test]
+    fn ini_folder_metadata_reads_desktop_infotip() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+InfoTip=Carpeta de imágenes de vacaciones
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        let shell = metadata.get(".ShellClassInfo").unwrap();
+        assert_eq!(
+            shell.get("InfoTip"),
+            Some(&"Carpeta de imágenes de vacaciones".to_string())
+        );
+    }
+
+    #[test]
+    fn ini_folder_metadata_expands_env_vars_in_localized_resource_name() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+LocalizedResourceName=@%SystemRoot%\system32\shell32.dll,-21781
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        let shell = metadata.get(".ShellClassInfo").unwrap();
+        assert_eq!(
+            shell.get("LocalizedResourceName"),
+            Some(&"@%SystemRoot%\\system32\\shell32.dll,-21781".to_string())
+        );
+    }
+
+    #[test]
+    fn ini_folder_metadata_desktop_ini_corrupt_is_ignored() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            "esto no es un ini válido {{{",
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        assert!(metadata.is_empty());
+    }
+
+    #[test]
+    fn ini_folder_metadata_desktop_ini_folder_level_entries() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("desktop.ini"),
+            r#"[.ShellClassInfo]
+InfoTip=Mi carpeta
+
+[One1mage]
+folder_id=abc-123
+"#,
+        )
+        .unwrap();
+
+        let metadata = IniFolderMetadata::load(temp_dir.path()).unwrap();
+        let shell = metadata.get(".ShellClassInfo").unwrap();
+        assert_eq!(shell.get("InfoTip"), Some(&"Mi carpeta".to_string()));
+
+        let one1mage = metadata.get("One1mage").unwrap();
+        assert_eq!(one1mage.get("folder_id"), Some(&"abc-123".to_string()));
+    }
 }

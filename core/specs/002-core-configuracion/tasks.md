@@ -100,7 +100,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de `1mage.xml`, precedencia sobre `.picasa.ini`, y
   guardado de edición en verde.
 
-- [ ] T13. Lectura de `desktop.ini`: `LocalizedResourceName` con expansión de
+- [x] T13. Lectura de `desktop.ini`: `LocalizedResourceName` con expansión de
   variables de entorno, `InfoTip`, nombre de carpeta en ventana.
   (RF-42, RF-43)
   Hecho cuando: test de lectura de `desktop.ini` y resolución de nombre
