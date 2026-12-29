@@ -505,6 +505,7 @@ mod tests {
     use super::*;
     use crate::window::AppWindow;
     use crate::window::win32::{create_test_window, create_test_window_with_size};
+    use std::collections::HashMap;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -649,6 +650,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
+            gallery_height_px: WindowConfig::default().gallery_height_px,
         };
         let window = Window::test_window(HWND::default(), app_window, WindowConfig::default());
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -669,7 +673,9 @@ mod tests {
         let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
         match received {
             LoadMessage::Complete(image) => assert_eq!(image.dimensions(), (3, 3)),
-            LoadMessage::Scaled(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Scaled(_)
+            | LoadMessage::GalleryThumb(_, _)
+            | LoadMessage::InvalidFormat => {
                 panic!("se esperaba la imagen completa")
             }
         }

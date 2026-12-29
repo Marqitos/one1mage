@@ -5,6 +5,7 @@ use log::{debug, info, warn};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read};
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -24,6 +25,7 @@ const PREFIX_LEN: usize = 64 * 1024;
 pub enum LoadMessage {
     Scaled(RgbaImage),
     Complete(RgbaImage),
+    GalleryThumb(RgbaImage, PathBuf),
     InvalidFormat,
 }
 
@@ -403,6 +405,116 @@ impl BackgroundImageLoader {
             info!("Precarga de vecino completada para '{}'", path_display);
         });
     }
+
+    /// Carga una miniatura de galería (64x64 para la imagen actual, 40x40 para vecinas)
+    /// en segundo plano, sin enviar la imagen completa.
+    ///
+    /// Se usa para la tira de galería inferior (spec 002 T15). Si existe una
+    /// miniatura cacheada válida se envía directamente; si no, se decodifica
+    /// una versión escalada al tamaño solicitado. Nunca se envía
+    /// `LoadMessage::Complete`.
+    pub fn begin_load_gallery_thumb(
+        &self,
+        file_info: &FileInfo,
+        thumb_width: u32,
+        thumb_height: u32,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
+    ) {
+        let file_info = file_info.clone();
+        let mut service = AppService::new(&self.config);
+        let hwnd_value = hwnd.0 as isize;
+
+        std::thread::spawn(move || {
+            // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
+            // posting the load-message notification to the owning UI thread.
+            let hwnd = HWND(hwnd_value as *mut c_void);
+            let path_display = file_info.path().to_string_lossy().to_string();
+
+            info!("Carga de miniatura de galería iniciada: '{}'", path_display);
+
+            let read_start = Instant::now();
+            let (mut file, prefix, prefix_len) = match read_file_prefix(&file_info) {
+                Ok(result) => result,
+                Err(error) => {
+                    warn!("no se pudo leer miniatura de '{}': {error}", path_display);
+                    return;
+                }
+            };
+            info!(
+                "Lectura de prefijo de miniatura ({} bytes) completada en {:?}",
+                prefix_len,
+                read_start.elapsed()
+            );
+
+            let hash64k_start = Instant::now();
+            let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
+            info!(
+                "Hash 64K de miniatura calculado en {:?}",
+                hash64k_start.elapsed()
+            );
+
+            let candidate = service.database().get_by_partial(&file_info, &hash64k);
+            if let Some(candidate) = &candidate {
+                debug!(
+                    "Candidato probable encontrado para miniatura de '{}': {}",
+                    path_display, candidate.hash
+                );
+
+                // Miniatura cacheada como primer resultado
+                let cache = service.storage().cache();
+                let cached = cache.cached_thumbnail(&candidate.hash);
+                if let Some(image) = cached {
+                    debug!(
+                        "Miniatura cacheada enviada como precarga de galería para '{}'",
+                        path_display
+                    );
+                    let _ = send_message(
+                        &sender,
+                        hwnd,
+                        LoadMessage::GalleryThumb(image, file_info.path()),
+                    );
+                    return;
+                }
+            }
+
+            // Decodificación escalada de la miniatura sin caché previa
+            let read_full_start = Instant::now();
+            let mut bytes = prefix;
+            if let Err(error) = file.read_to_end(&mut bytes) {
+                warn!("no se pudo leer miniatura de '{}': {error}", path_display);
+                return;
+            }
+            info!(
+                "Lectura completa de miniatura completada en {:?}",
+                read_full_start.elapsed()
+            );
+
+            let bytes = Arc::<[u8]>::from(bytes);
+            let decode_scaled_start = Instant::now();
+            let scaled = match decode_scaled(&bytes, thumb_width, thumb_height) {
+                Ok(image) => image,
+                Err(error) => {
+                    warn!(
+                        "no se pudo decodificar la miniatura de '{}': {error}",
+                        path_display
+                    );
+                    return;
+                }
+            };
+            info!(
+                "Miniatura escalada decodificada en {:?}",
+                decode_scaled_start.elapsed()
+            );
+            let _ = send_message(
+                &sender,
+                hwnd,
+                LoadMessage::GalleryThumb(scaled, file_info.path()),
+            );
+
+            info!("Miniatura de galería completada para '{}'", path_display);
+        });
+    }
 }
 
 #[cfg(test)]
@@ -454,7 +566,9 @@ mod tests {
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         let scaled = match message {
             LoadMessage::Scaled(image) => image,
-            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Complete(_)
+            | LoadMessage::GalleryThumb(_, _)
+            | LoadMessage::InvalidFormat => {
                 panic!("se esperaba la vista previa escalada")
             }
         };
@@ -471,7 +585,7 @@ mod tests {
                     assert!(image.height() > 0);
                     break;
                 }
-                LoadMessage::Scaled(_) => continue,
+                LoadMessage::Scaled(_) | LoadMessage::GalleryThumb(_, _) => continue,
                 LoadMessage::InvalidFormat => panic!("se esperaba la imagen completa"),
             }
         }
@@ -648,6 +762,7 @@ mod tests {
                     saw_complete = true;
                     break;
                 }
+                LoadMessage::GalleryThumb(_, _) => continue,
                 LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
             }
         }
@@ -684,6 +799,7 @@ mod tests {
                     saw_complete = true;
                     break;
                 }
+                LoadMessage::GalleryThumb(_, _) => continue,
                 LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
                 LoadMessage::Scaled(_) => continue,
             }
@@ -722,6 +838,7 @@ mod tests {
                     saw_complete = true;
                     break;
                 }
+                LoadMessage::GalleryThumb(_, _) => continue,
                 LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
                 LoadMessage::Scaled(_) => continue,
             }
@@ -803,7 +920,9 @@ mod tests {
                 assert!(image.width() <= 200);
                 assert!(image.height() <= 200);
             }
-            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Complete(_)
+            | LoadMessage::GalleryThumb(_, _)
+            | LoadMessage::InvalidFormat => {
                 panic!("se esperaba una vista previa escalada del vecino")
             }
         }
@@ -828,7 +947,9 @@ mod tests {
             LoadMessage::Scaled(image) => {
                 assert_eq!(image.dimensions(), (200, 132));
             }
-            LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Complete(_)
+            | LoadMessage::GalleryThumb(_, _)
+            | LoadMessage::InvalidFormat => {
                 panic!("se esperaba la preview cacheada del vecino como primer mensaje")
             }
         }
@@ -859,6 +980,7 @@ mod tests {
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
                 LoadMessage::Scaled(_) => saw_scaled = true,
+                LoadMessage::GalleryThumb(_, _) => continue,
                 LoadMessage::Complete(_) => saw_complete = true,
                 LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
             }
@@ -867,6 +989,117 @@ mod tests {
         assert!(
             !saw_complete,
             "no se esperaba imagen completa para un vecino"
+        );
+    }
+
+    // --- Tests de T15: carga de miniaturas de galería (RF-36, RF-37) ---
+
+    #[test]
+    fn begin_load_gallery_thumb_sends_scaled_thumbnail_for_valid_image() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let copied = temp_dir.path().join("gallery-thumb.jpg");
+        std::fs::copy(&fixture, &copied).unwrap();
+        let file_info = FileInfo::from_path(&copied).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_gallery_thumb(&file_info, 64, 64, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match message {
+            LoadMessage::GalleryThumb(image, path) => {
+                assert!(image.width() <= 64);
+                assert!(image.height() <= 64);
+                assert_eq!(path, copied);
+            }
+            LoadMessage::Scaled(_) | LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba una miniatura de galería")
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_gallery_thumb_uses_cached_thumbnail_when_available() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+
+        // Escribir una miniatura cacheada válida (64x64 RGBA).
+        let cache_path = AppService::new(&config).storage().cache().path().clone();
+        let thumb_path = crate::storage::Cache::thumbnail_path(&cache_path, &info.hash);
+        std::fs::create_dir_all(thumb_path.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        for _ in 0..(64 * 64) {
+            bytes.extend_from_slice(&[10, 20, 30, 255]);
+        }
+        std::fs::write(&thumb_path, bytes).unwrap();
+
+        let file_info = info.file.clone();
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_gallery_thumb(&file_info, 64, 64, HWND::default(), sender);
+
+        let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        match message {
+            LoadMessage::GalleryThumb(image, path) => {
+                assert_eq!(image.dimensions(), (64, 64));
+                assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
+                assert_eq!(path, info.file.path());
+            }
+            LoadMessage::Scaled(_) | LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+                panic!("se esperaba la miniatura cacheada de galería")
+            }
+        }
+    }
+
+    #[test]
+    fn begin_load_gallery_thumb_does_not_send_complete() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join("blueberries-scattered-silver-cup-wooden-Depositphotos_595837880_XL.jpg");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let copied = temp_dir.path().join("gallery-thumb-no-complete.jpg");
+        std::fs::copy(&fixture, &copied).unwrap();
+        let file_info = FileInfo::from_path(&copied).unwrap();
+        let config = AppConfig::with_custom_storage(
+            false,
+            "en".to_string(),
+            LevelFilter::Off,
+            temp_dir.path().to_path_buf(),
+        );
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        loader.begin_load_gallery_thumb(&file_info, 40, 40, HWND::default(), sender);
+
+        let mut saw_complete = false;
+        let mut saw_gallery_thumb = false;
+        while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
+            match message {
+                LoadMessage::GalleryThumb(_, _) => saw_gallery_thumb = true,
+                LoadMessage::Complete(_) => saw_complete = true,
+                LoadMessage::Scaled(_) => continue,
+                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+            }
+        }
+        assert!(
+            saw_gallery_thumb,
+            "se esperaba al menos una miniatura de galería"
+        );
+        assert!(
+            !saw_complete,
+            "no se esperaba imagen completa para una miniatura de galería"
         );
     }
 }

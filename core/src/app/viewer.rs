@@ -4,6 +4,7 @@ use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
 use crate::app::background_loader::BackgroundImageLoader;
 use crate::display::{Display, DisplayHandle};
+use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
 use log::error;
 use std::error::Error;
@@ -94,8 +95,24 @@ impl AppRunner for Viewer {
             preview_width,
             preview_height,
             handle.hwnd(),
-            image_sender,
+            image_sender.clone(),
         );
+
+        // Load gallery thumbnails in background for all images in the folder
+        // (spec 002 T15): 64x64 for the current image, 40x40 for neighbors.
+        if let Ok(listing) = FolderListing::from_file_info(&file_info) {
+            let current_index = *listing.current_index();
+            for (index, file_info) in listing.files().collect::<Vec<_>>().into_iter().enumerate() {
+                let thumb_size = if Some(index) == current_index { 64 } else { 40 };
+                background_loader.begin_load_gallery_thumb(
+                    file_info,
+                    thumb_size,
+                    thumb_size,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+            }
+        }
 
         // Run the message loop - UI is responsive immediately!
         handle.run()?;

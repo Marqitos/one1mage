@@ -134,6 +134,7 @@ pub fn image_area_dimensions(width: u32, height: u32, dpi: u32) -> ((f32, f32), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use windows::{
         Win32::{
             Foundation::{HINSTANCE, LPARAM, LRESULT, POINT, WPARAM},
@@ -169,6 +170,9 @@ mod tests {
             failure: None,
             config: crate::window::WindowConfig::default(),
             image_receiver: None,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
+            gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,
         }
     }
 

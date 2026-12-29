@@ -115,11 +115,15 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 6: Galería, zoom y fondo
 
-- [ ] T15. Galería de miniaturas (64×64) en el orden de navegación;
+- [~] T15. Galería de miniaturas (64×64) en el orden de navegación;
   distinguir imagen actual; carga en segundo plano sin bloquear.
   (RF-49 a RF-51)
   Hecho cuando: test de galería de miniaturas y distinción de imagen actual
   en verde.
+  Progreso: carga de miniaturas en segundo plano implementada
+  (begin_load_gallery_thumb en BackgroundImageLoader, conectado en
+  Viewer::run, 3 tests nuevos). Pendiente: renderizado de galería en el
+  renderer y clic en miniatura → navegación.
 
 - [ ] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
   ventana, restablecimiento a 100 %, desplazamiento al 100 %.

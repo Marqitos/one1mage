@@ -10,7 +10,10 @@ use crate::renderer::Renderer;
 use crate::window::message_loop::post_quit_message;
 use crate::window::{cursor, hit_test};
 
+use image::RgbaImage;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -51,9 +54,29 @@ pub struct AppWindow {
     pub config: super::WindowConfig,
     /// Channel receiver for background image loading
     pub image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
+    /// Height of the thumbnail gallery strip at the bottom (in pixels).
+    /// When 0, no gallery is shown.
+    pub gallery_height_px: i32,
+    /// Miniaturas de la galería: ruta del archivo -> imagen RGBA (40x40 o 64x64).
+    pub gallery_thumbnails: HashMap<PathBuf, RgbaImage>,
+    /// Ruta de la imagen actual en la galería (para distinguirla visualmente).
+    pub gallery_current: Option<PathBuf>,
 }
 
 impl AppWindow {
+    /// Get the area available for the main image (excluding gallery strip).
+    /// Returns (width_px, height_px) of the image area.
+    pub fn image_area_px(&self, hwnd: HWND) -> windows::core::Result<(u32, u32)> {
+        let (width, height) = client_size(hwnd)?;
+        let gallery_h = if self.gallery_height_px > 0 {
+            self.gallery_height_px as u32
+        } else {
+            0
+        };
+        let image_height = height.saturating_sub(gallery_h);
+        Ok((width, image_height))
+    }
+
     /// Update window size and renderer
     pub fn update_size(&mut self, hwnd: HWND) -> windows::core::Result<()> {
         let (width, height) = client_size(hwnd)?;
@@ -150,6 +173,9 @@ pub fn create_window(
             failure: None,
             config: config.clone(),
             image_receiver,
+            gallery_height_px: config.gallery_height_px,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
         });
         let state_ptr = (&mut *state as *mut AppWindow).cast::<c_void>();
         let window_title = HSTRING::from(&config.title);
@@ -324,6 +350,9 @@ unsafe extern "system" fn window_proc(
                                 state.record_failure(error);
                             }
                         }
+                        LoadMessage::GalleryThumb(image, path) => {
+                            state.gallery_thumbnails.insert(path, image);
+                        }
                         LoadMessage::InvalidFormat => {
                             if let Err(error) = state.show_invalid_format() {
                                 state.record_failure(error);
@@ -476,6 +505,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
+            gallery_height_px: WindowConfig::default().gallery_height_px,
         }
     }
 
@@ -495,6 +527,27 @@ mod tests {
 
         assert_eq!(state.failure.as_deref(), Some("test failure"));
         assert_eq!(state.last_reported_size, Some((800, 600, 96)));
+    }
+
+    #[test]
+    fn app_window_image_area_excludes_gallery_strip() {
+        let hwnd = create_test_window_with_size(1000, 800);
+        let state = app_window();
+        let (client_width, client_height) = client_size(hwnd.hwnd()).unwrap();
+        let (width, height) = state.image_area_px(hwnd.hwnd()).unwrap();
+        assert_eq!(width, client_width);
+        assert_eq!(height, client_height - 80);
+    }
+
+    #[test]
+    fn app_window_image_area_full_height_when_gallery_disabled() {
+        let hwnd = create_test_window_with_size(1000, 800);
+        let mut state = app_window();
+        state.gallery_height_px = 0;
+        let (client_width, client_height) = client_size(hwnd.hwnd()).unwrap();
+        let (width, height) = state.image_area_px(hwnd.hwnd()).unwrap();
+        assert_eq!(width, client_width);
+        assert_eq!(height, client_height);
     }
 
     #[test]

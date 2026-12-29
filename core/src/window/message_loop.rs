@@ -56,6 +56,7 @@ pub fn post_quit_message(exit_code: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 
     #[test]
@@ -79,6 +80,9 @@ mod tests {
             failure: None,
             config: crate::window::WindowConfig::default(),
             image_receiver: None,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
+            gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,
         };
 
         assert!(run_message_loop(HWND::default(), &mut app_window).is_ok());

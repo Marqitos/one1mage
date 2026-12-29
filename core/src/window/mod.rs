@@ -33,6 +33,9 @@ pub struct WindowConfig {
     pub resize_border_dip: f32,
     /// Title bar height in DIPs
     pub title_bar_height_dip: f32,
+    /// Height of the thumbnail gallery strip at the bottom (in pixels).
+    /// When 0, no gallery is shown.
+    pub gallery_height_px: i32,
 }
 
 impl Default for WindowConfig {
@@ -44,6 +47,7 @@ impl Default for WindowConfig {
             custom_title_bar: true,
             resize_border_dip: 8.0,
             title_bar_height_dip: 50.0, // CLOSE_BUTTON_RADIUS_DIP
+            gallery_height_px: 80,
         }
     }
 }
@@ -151,6 +155,7 @@ pub use win32::AppWindow;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
 
     fn app_window() -> AppWindow {
@@ -166,6 +171,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            gallery_thumbnails: HashMap::new(),
+            gallery_current: None,
+            gallery_height_px: WindowConfig::default().gallery_height_px,
         }
     }
 
@@ -181,6 +189,21 @@ mod tests {
         assert_eq!(window.hwnd(), HWND::default());
         assert_eq!(window.config().title, config.title);
         assert!(window.display_image(image::RgbaImage::new(1, 1)).is_ok());
+    }
+
+    #[test]
+    fn window_config_has_default_gallery_height() {
+        let config = WindowConfig::default();
+        assert_eq!(config.gallery_height_px, 80);
+    }
+
+    #[test]
+    fn window_config_gallery_height_can_be_disabled() {
+        let config = WindowConfig {
+            gallery_height_px: 0,
+            ..WindowConfig::default()
+        };
+        assert_eq!(config.gallery_height_px, 0);
     }
 
     #[test]
