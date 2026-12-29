@@ -9,6 +9,8 @@ pub mod d2d;
 pub mod d3d;
 pub mod dxgi;
 
+use image::RgbaImage;
+use std::path::PathBuf;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D::{
     D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
@@ -21,6 +23,12 @@ pub use d2d::Direct2DRenderer;
 /// Constants for renderer
 pub const CLOSE_BUTTON_RADIUS_DIP: f32 = 50.0;
 pub const IMAGE_MARGIN_DIP: f32 = 80.0;
+/// Height of the gallery strip at the bottom (in DIPs).
+pub const GALLERY_HEIGHT_DIP: f32 = 64.0;
+/// Thumbnail size for neighbors in the gallery strip (in DIPs).
+pub const THUMB_SIZE_DIP: f32 = 40.0;
+/// Thumbnail size for the current image in the gallery strip (in DIPs).
+pub const CURRENT_THUMB_SIZE_DIP: f32 = 64.0;
 
 /// Renderer configuration
 #[derive(Debug, Clone)]
@@ -87,6 +95,16 @@ pub trait Renderer {
     /// Switch the window status to the invalid-format text.
     /// Default is a no-op for renderers without status text.
     fn set_invalid_format(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Set gallery thumbnails for rendering in the bottom strip.
+    /// `current` is the path of the image currently displayed (for highlighting).
+    fn set_gallery_thumbnails(
+        &mut self,
+        _thumbnails: &[(PathBuf, RgbaImage)],
+        _current: Option<&PathBuf>,
+    ) -> Result<()> {
         Ok(())
     }
 

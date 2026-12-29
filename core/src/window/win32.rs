@@ -352,6 +352,19 @@ unsafe extern "system" fn window_proc(
                         }
                         LoadMessage::GalleryThumb(image, path) => {
                             state.gallery_thumbnails.insert(path, image);
+                            if let Some(renderer) = state.renderer.as_mut() {
+                                let thumbnails: Vec<(std::path::PathBuf, image::RgbaImage)> = state
+                                    .gallery_thumbnails
+                                    .iter()
+                                    .map(|(p, i)| (p.clone(), i.clone()))
+                                    .collect();
+                                let current = state.gallery_current.as_ref();
+                                if let Err(error) =
+                                    renderer.set_gallery_thumbnails(&thumbnails, current)
+                                {
+                                    state.record_failure(error);
+                                }
+                            }
                         }
                         LoadMessage::InvalidFormat => {
                             if let Err(error) = state.show_invalid_format() {

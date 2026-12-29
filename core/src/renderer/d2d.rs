@@ -3,7 +3,9 @@
 //! Provides hardware-accelerated 2D rendering using Direct2D 1.1 with
 //! Direct3D 11 interop and DirectComposition for independent visual tree.
 
+use image::RgbaImage;
 use std::mem::ManuallyDrop;
+use std::path::PathBuf;
 use windows::{
     Win32::{
         Foundation::{BOOL, HWND},
@@ -18,6 +20,7 @@ use windows::{
                 D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1CreateDevice, ID2D1Bitmap1,
                 ID2D1Device, ID2D1DeviceContext, ID2D1Image, ID2D1SolidColorBrush,
+                ID2D1StrokeStyle,
             },
             Direct3D::{
                 D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -53,7 +56,10 @@ use windows::{
     core::{Interface, w},
 };
 
-use super::{CLOSE_BUTTON_RADIUS_DIP, IMAGE_MARGIN_DIP};
+use super::{
+    CLOSE_BUTTON_RADIUS_DIP, CURRENT_THUMB_SIZE_DIP, GALLERY_HEIGHT_DIP, IMAGE_MARGIN_DIP,
+    THUMB_SIZE_DIP,
+};
 
 /// Direct2D renderer with DirectComposition integration
 pub struct Direct2DRenderer {
@@ -72,12 +78,17 @@ pub struct Direct2DRenderer {
     image_height: u32,
     close_button_brush: ID2D1SolidColorBrush,
     foreground_brush: ID2D1SolidColorBrush,
+    gallery_brush: ID2D1SolidColorBrush,
     width: u32,
     height: u32,
     dpi: u32,
     close_button_hovered: bool,
     status: WindowStatus,
     text_format: IDWriteTextFormat,
+    /// Gallery thumbnails: (path, image) pairs for rendering in the bottom strip.
+    gallery_thumbnails: Vec<(PathBuf, RgbaImage)>,
+    /// Path of the currently displayed image (for highlighting in the gallery).
+    gallery_current: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +270,17 @@ impl Direct2DRenderer {
                 None,
             )
         }?;
+        let gallery_brush = unsafe {
+            context.CreateSolidColorBrush(
+                &D2D1_COLOR_F {
+                    r: 0x1d as f32 / 255.0,
+                    g: 0x1d as f32 / 255.0,
+                    b: 0x1d as f32 / 255.0,
+                    a: 1.0,
+                },
+                None,
+            )
+        }?;
         let text_format = Self::create_text_format()?;
 
         Ok(Self {
@@ -277,12 +299,15 @@ impl Direct2DRenderer {
             image_height,
             close_button_brush,
             foreground_brush,
+            gallery_brush,
             width,
             height,
             dpi,
             close_button_hovered: false,
             status: WindowStatus::Loading,
             text_format,
+            gallery_thumbnails: Vec::new(),
+            gallery_current: None,
         })
     }
 
@@ -375,6 +400,7 @@ impl Direct2DRenderer {
     pub fn render(&self, close_button_hovered: bool) -> windows::core::Result<()> {
         let scale = 96.0 / self.dpi.max(1) as f32;
         let width_dip = self.width as f32 * scale;
+        let height_dip = self.height as f32 * scale;
         let background_color = if close_button_hovered {
             D2D1_COLOR_F {
                 r: 0xcc as f32 / 255.0,
@@ -407,14 +433,16 @@ impl Direct2DRenderer {
                         &self.text_format,
                         &self.foreground_brush,
                         width_dip,
-                        self.height as f32 * scale,
+                        height_dip,
                         self.status.text(),
                     );
                 }
                 WindowStatus::Image => {
+                    // Image area excludes the gallery strip at the bottom.
+                    let image_height_dip = height_dip - GALLERY_HEIGHT_DIP;
                     if let Some(destination) = image_destination_rect(
                         width_dip,
-                        self.height as f32 * scale,
+                        image_height_dip,
                         self.image_width,
                         self.image_height,
                     ) {
@@ -427,6 +455,15 @@ impl Direct2DRenderer {
                             None,
                         );
                     }
+                    draw_gallery_strip(
+                        &self.context,
+                        width_dip,
+                        height_dip,
+                        &self.gallery_brush,
+                        &self.foreground_brush,
+                        &self.gallery_thumbnails,
+                        self.gallery_current.as_ref(),
+                    );
                 }
             }
             draw_close_button(
@@ -444,6 +481,17 @@ impl Direct2DRenderer {
 
     pub fn set_invalid_format(&mut self) -> windows::core::Result<()> {
         self.status = WindowStatus::InvalidFormat;
+        self.render(self.close_button_hovered)
+    }
+
+    /// Set gallery thumbnails for rendering in the bottom strip.
+    pub fn set_gallery_thumbnails(
+        &mut self,
+        thumbnails: &[(PathBuf, RgbaImage)],
+        current: Option<&PathBuf>,
+    ) -> windows::core::Result<()> {
+        self.gallery_thumbnails = thumbnails.to_vec();
+        self.gallery_current = current.cloned();
         self.render(self.close_button_hovered)
     }
 
@@ -546,6 +594,14 @@ impl super::Renderer for Direct2DRenderer {
 
     fn set_invalid_format(&mut self) -> windows::core::Result<()> {
         Direct2DRenderer::set_invalid_format(self)
+    }
+
+    fn set_gallery_thumbnails(
+        &mut self,
+        thumbnails: &[(PathBuf, RgbaImage)],
+        current: Option<&PathBuf>,
+    ) -> windows::core::Result<()> {
+        Direct2DRenderer::set_gallery_thumbnails(self, thumbnails, current)
     }
 
     fn backend_name(&self) -> &'static str {
@@ -668,6 +724,138 @@ fn draw_close_button(
             1.8,
             None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
         );
+    }
+}
+
+/// Draw the gallery strip at the bottom of the window.
+///
+/// Draws a background bar of `GALLERY_HEIGHT_DIP` height, then lays out
+/// thumbnails left-to-right: the current image at `CURRENT_THUMB_SIZE_DIP`
+/// centered, neighbors at `THUMB_SIZE_DIP` on each side, as many as fit.
+/// The current thumbnail gets a border to distinguish it.
+fn draw_gallery_strip(
+    context: &ID2D1DeviceContext,
+    width_dip: f32,
+    height_dip: f32,
+    background_brush: &ID2D1SolidColorBrush,
+    foreground_brush: &ID2D1SolidColorBrush,
+    thumbnails: &[(PathBuf, RgbaImage)],
+    current: Option<&PathBuf>,
+) {
+    if thumbnails.is_empty() {
+        return;
+    }
+
+    let gallery_top = height_dip - GALLERY_HEIGHT_DIP;
+    // Background bar
+    unsafe {
+        context.FillRectangle(
+            &D2D_RECT_F {
+                left: 0.0,
+                top: gallery_top,
+                right: width_dip,
+                bottom: height_dip,
+            },
+            background_brush,
+        );
+    }
+
+    // Layout: current image centered at CURRENT_THUMB_SIZE_DIP,
+    // neighbors at THUMB_SIZE_DIP on each side, as many as fit.
+    let current_size = CURRENT_THUMB_SIZE_DIP;
+    let neighbor_size = THUMB_SIZE_DIP;
+    let spacing = 8.0; // DIPs between thumbnails
+
+    let current_index = current.and_then(|c| thumbnails.iter().position(|(p, _)| p == c));
+
+    // Compute total width needed for all thumbnails
+    let total_width: f32 = thumbnails
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            if current_index == Some(i) {
+                current_size
+            } else {
+                neighbor_size
+            }
+        })
+        .sum::<f32>()
+        + spacing * (thumbnails.len() as f32 - 1.0);
+
+    let start_x = ((width_dip - total_width) / 2.0).max(0.0);
+    let mut x = start_x;
+
+    for (i, (_path, image)) in thumbnails.iter().enumerate() {
+        let is_current = current_index == Some(i);
+        let size = if is_current {
+            current_size
+        } else {
+            neighbor_size
+        };
+        let rect = D2D_RECT_F {
+            left: x,
+            top: gallery_top + (GALLERY_HEIGHT_DIP - size) / 2.0,
+            right: x + size,
+            bottom: gallery_top + (GALLERY_HEIGHT_DIP + size) / 2.0,
+        };
+
+        // Create a bitmap from the thumbnail image
+        let bitmap = create_bitmap_from_rgba(context, image);
+        if let Ok(bitmap) = bitmap {
+            unsafe {
+                context.DrawBitmap(
+                    &bitmap,
+                    Some(&rect),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    None,
+                    None,
+                );
+            }
+        }
+
+        // Draw border around current thumbnail
+        if is_current {
+            unsafe {
+                context.DrawRectangle(&rect, foreground_brush, 2.0, None::<&ID2D1StrokeStyle>);
+            }
+        }
+
+        x += size + spacing;
+    }
+}
+
+/// Create a Direct2D bitmap from an RgbaImage
+fn create_bitmap_from_rgba(
+    context: &ID2D1DeviceContext,
+    image: &RgbaImage,
+) -> windows::core::Result<ID2D1Bitmap1> {
+    let width = image.width();
+    let height = image.height();
+    let pitch = width.checked_mul(4).ok_or_else(|| {
+        windows::core::Error::new(
+            windows::core::HRESULT(0x80070057u32 as i32),
+            "image row exceeds Direct2D's pitch limit",
+        )
+    })?;
+    let pixels = premultiplied_bgra_pixels(image.as_raw());
+    let properties = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        colorContext: ManuallyDrop::new(None),
+    };
+    unsafe {
+        context.CreateBitmap(
+            D2D_SIZE_U { width, height },
+            Some(pixels.as_ptr().cast()),
+            pitch,
+            &properties,
+        )
     }
 }
 

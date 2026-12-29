@@ -61,9 +61,9 @@ Fecha: 2026-12-28
 | RF-46 | Test de sección `[One1mage]` en `desktop.ini`; no crear si no existe | pendiente |
 | RF-47 | Test de actualización de ruta al mover/renombrar carpeta | pendiente |
 | RF-48 | Test de no reasignar si el ID existe en otra ruta activa | pendiente |
-| RF-49 | Test de galería de miniaturas 64×64 en orden de navegación | parcial (carga en segundo plano implementada; renderizado pendiente) |
+| RF-49 | Test de galería de miniaturas 64×64 en orden de navegación | parcial (carga en segundo plano + renderizado implementados; clic pendiente) |
 | RF-50 | Test de activar miniatura → imagen actual y mostrar | pendiente (clic en miniatura no implementado) |
-| RF-51 | Test de distinguir imagen actual en galería; carga en segundo plano | parcial (carga en segundo plano implementada; indicador visual pendiente) |
+| RF-51 | Test de distinguir imagen actual en galería; carga en segundo plano | parcial (carga + borde visual implementados; clic pendiente) |
 | RF-52 | Test de zoom de aumento por pasos hasta 100 % | pendiente |
 | RF-53 | Test de zoom de reducción hasta ajustar a ventana | pendiente |
 | RF-54 | Test de restablecimiento de zoom a 100 % | pendiente |
@@ -124,9 +124,9 @@ Fecha: 2026-12-28
 | RF-46 | Test de sección `[One1mage]` en `desktop.ini`; no crear si no existe | ok |
 | RF-47 | Test de actualización de ruta al mover/renombrar carpeta | ok |
 | RF-48 | Test de no reasignar si el ID existe en otra ruta activa | ok |
-| RF-49 | Test de galería de miniaturas 64×64 en orden de navegación | parcial (carga en segundo plano implementada; renderizado pendiente) |
+| RF-49 | Test de galería de miniaturas 64×64 en orden de navegación | parcial (carga en segundo plano + renderizado implementados; clic pendiente) |
 | RF-50 | Test de activar miniatura → imagen actual y mostrar | pendiente (clic en miniatura no implementado) |
-| RF-51 | Test de distinguir imagen actual en galería; carga en segundo plano | parcial (carga en segundo plano implementada; indicador visual pendiente) |
+| RF-51 | Test de distinguir imagen actual en galería; carga en segundo plano | parcial (carga + borde visual implementados; clic pendiente) |
 | RF-52 | Test de zoom de aumento por pasos hasta 100 % | pendiente |
 | RF-53 | Test de zoom de reducción hasta ajustar a ventana | pendiente |
 | RF-54 | Test de restablecimiento de zoom a 100 % | pendiente |

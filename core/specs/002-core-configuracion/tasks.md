@@ -122,8 +122,10 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   en verde.
   Progreso: carga de miniaturas en segundo plano implementada
   (begin_load_gallery_thumb en BackgroundImageLoader, conectado en
-  Viewer::run, 3 tests nuevos). Pendiente: renderizado de galería en el
-  renderer y clic en miniatura → navegación.
+  Viewer::run, 3 tests nuevos). Renderizado de galería implementado
+  (draw_gallery_strip en Direct2DRenderer, fondo #1D1D1D, imagen actual
+  64×64 con borde, vecinas 40×40, todas las que caben). Pendiente: clic
+  en miniatura → navegación (Fase 4).
 
 - [ ] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
   ventana, restablecimiento a 100 %, desplazamiento al 100 %.
