@@ -15,6 +15,7 @@ pub mod win32;
 
 use crate::app::LoadMessage;
 use crate::display::DisplayConfig;
+use std::path::PathBuf;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
@@ -62,7 +63,7 @@ pub struct Window {
 impl Window {
     /// Create a new window without an image
     pub fn new(config: WindowConfig) -> Result<Self> {
-        Self::new_with_receiver(config, DisplayConfig::default(), None)
+        Self::new_with_receiver(config, DisplayConfig::default(), None, None, None)
     }
 
     /// Create a new window with an optional background image receiver.
@@ -72,20 +73,33 @@ impl Window {
         config: WindowConfig,
         display_config: DisplayConfig,
         image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
+        navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
+        navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
     ) -> Result<Self> {
         // Initialize DPI awareness
         init_per_monitor_dpi_awareness_v2()?;
 
         // Create window class and window with a placeholder image (1x1 transparent)
         let placeholder_image = image::RgbaImage::new(1, 1);
-        let (hwnd, app_window) =
-            win32::create_window(&config, &display_config, placeholder_image, image_receiver)?;
+        let (hwnd, app_window) = win32::create_window(
+            &config,
+            &display_config,
+            placeholder_image,
+            image_receiver,
+            navigate_sender,
+            navigate_receiver,
+        )?;
 
         Ok(Self {
             hwnd,
             app_window,
             config,
         })
+    }
+
+    /// Set the navigation callback invoked when a gallery thumbnail is clicked.
+    pub fn set_navigate_callback(&mut self, callback: Box<dyn FnMut(PathBuf)>) {
+        self.app_window.navigate_callback = Some(callback);
     }
 
     /// Display an image in the window
@@ -171,6 +185,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            navigate_sender: None,
+            navigate_receiver: None,
+            navigate_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,

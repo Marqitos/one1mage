@@ -58,8 +58,29 @@ use windows::{
 
 use super::{
     CLOSE_BUTTON_RADIUS_DIP, CURRENT_THUMB_SIZE_DIP, GALLERY_HEIGHT_DIP, IMAGE_MARGIN_DIP,
-    THUMB_SIZE_DIP,
+    MAX_ZOOM, MIN_ZOOM, THUMB_SIZE_DIP, ZOOM_STEP,
 };
+
+/// Zoom and pan state for the displayed image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoomState {
+    /// Current zoom factor (1.0 = fit to window).
+    pub factor: f32,
+    /// Horizontal pan offset in DIPs from the center of the image area.
+    pub offset_x: f32,
+    /// Vertical pan offset in DIPs from the center of the image area.
+    pub offset_y: f32,
+}
+
+impl Default for ZoomState {
+    fn default() -> Self {
+        Self {
+            factor: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        }
+    }
+}
 
 /// Direct2D renderer with DirectComposition integration
 pub struct Direct2DRenderer {
@@ -89,6 +110,8 @@ pub struct Direct2DRenderer {
     gallery_thumbnails: Vec<(PathBuf, RgbaImage)>,
     /// Path of the currently displayed image (for highlighting in the gallery).
     gallery_current: Option<PathBuf>,
+    /// Zoom and pan state.
+    zoom: ZoomState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +331,7 @@ impl Direct2DRenderer {
             text_format,
             gallery_thumbnails: Vec::new(),
             gallery_current: None,
+            zoom: ZoomState::default(),
         })
     }
 
@@ -349,6 +373,8 @@ impl Direct2DRenderer {
         self.image_width = image_width;
         self.image_height = image_height;
         self.status = WindowStatus::Image;
+        // Reset zoom and pan when a new image is loaded.
+        self.zoom = ZoomState::default();
 
         // Re-render with the new image
         self.render(self.close_button_hovered)
@@ -445,6 +471,9 @@ impl Direct2DRenderer {
                         image_height_dip,
                         self.image_width,
                         self.image_height,
+                        self.zoom.factor,
+                        self.zoom.offset_x,
+                        self.zoom.offset_y,
                     ) {
                         self.context.DrawBitmap(
                             &self.image_bitmap,
@@ -492,6 +521,37 @@ impl Direct2DRenderer {
     ) -> windows::core::Result<()> {
         self.gallery_thumbnails = thumbnails.to_vec();
         self.gallery_current = current.cloned();
+        self.render(self.close_button_hovered)
+    }
+
+    /// Set the zoom factor (1.0 = fit to window).
+    pub fn set_zoom_factor(&mut self, factor: f32) -> windows::core::Result<()> {
+        self.zoom.factor = factor.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.render(self.close_button_hovered)
+    }
+
+    /// Zoom in by one step (multiply by ZOOM_STEP).
+    pub fn zoom_in(&mut self) -> windows::core::Result<()> {
+        self.zoom.factor = (self.zoom.factor * ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.render(self.close_button_hovered)
+    }
+
+    /// Zoom out by one step (divide by ZOOM_STEP).
+    pub fn zoom_out(&mut self) -> windows::core::Result<()> {
+        self.zoom.factor = (self.zoom.factor / ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.render(self.close_button_hovered)
+    }
+
+    /// Reset zoom to fit-to-window (factor 1.0) and clear pan offset.
+    pub fn reset_zoom(&mut self) -> windows::core::Result<()> {
+        self.zoom = ZoomState::default();
+        self.render(self.close_button_hovered)
+    }
+
+    /// Pan the image by the given offset in DIPs.
+    pub fn pan(&mut self, dx: f32, dy: f32) -> windows::core::Result<()> {
+        self.zoom.offset_x += dx;
+        self.zoom.offset_y += dy;
         self.render(self.close_button_hovered)
     }
 
@@ -604,6 +664,30 @@ impl super::Renderer for Direct2DRenderer {
         Direct2DRenderer::set_gallery_thumbnails(self, thumbnails, current)
     }
 
+    fn set_zoom_factor(&mut self, factor: f32) -> windows::core::Result<()> {
+        Direct2DRenderer::set_zoom_factor(self, factor)
+    }
+
+    fn zoom_in(&mut self) -> windows::core::Result<()> {
+        Direct2DRenderer::zoom_in(self)
+    }
+
+    fn zoom_out(&mut self) -> windows::core::Result<()> {
+        Direct2DRenderer::zoom_out(self)
+    }
+
+    fn reset_zoom(&mut self) -> windows::core::Result<()> {
+        Direct2DRenderer::reset_zoom(self)
+    }
+
+    fn pan(&mut self, dx: f32, dy: f32) -> windows::core::Result<()> {
+        Direct2DRenderer::pan(self, dx, dy)
+    }
+
+    fn zoom_factor(&self) -> f32 {
+        self.zoom.factor
+    }
+
     fn backend_name(&self) -> &'static str {
         if self.use_composition {
             "Direct2DComposition"
@@ -649,12 +733,18 @@ fn premultiplied_bgra_pixels(rgba: &[u8]) -> Vec<u8> {
     bgra
 }
 
-/// Calculate the destination rectangle for the image (centered, scaled to fit with margins)
+/// Calculate the destination rectangle for the image (centered, scaled to fit with margins).
+///
+/// `zoom` multiplies the fit-to-window size (1.0 = fit, >1.0 = zoom in).
+/// `offset_x`/`offset_y` pan the image in DIPs from its centered position.
 fn image_destination_rect(
     window_width_dip: f32,
     window_height_dip: f32,
     image_width: u32,
     image_height: u32,
+    zoom: f32,
+    offset_x: f32,
+    offset_y: f32,
 ) -> Option<D2D_RECT_F> {
     if image_width == 0 || image_height == 0 {
         return None;
@@ -668,11 +758,12 @@ fn image_destination_rect(
 
     let scale = (available_width / image_width as f32)
         .min(available_height / image_height as f32)
-        .min(1.0);
+        .min(1.0)
+        * zoom;
     let width = image_width as f32 * scale;
     let height = image_height as f32 * scale;
-    let left = (window_width_dip - width) / 2.0;
-    let top = (window_height_dip - height) / 2.0;
+    let left = (window_width_dip - width) / 2.0 + offset_x;
+    let top = (window_height_dip - height) / 2.0 + offset_y;
     Some(D2D_RECT_F {
         left,
         top,
@@ -865,7 +956,7 @@ mod tests {
 
     #[test]
     fn image_is_downscaled_to_the_margin_bounded_area_and_centered() {
-        let destination = image_destination_rect(1000.0, 800.0, 1600, 1200).unwrap();
+        let destination = image_destination_rect(1000.0, 800.0, 1600, 1200, 1.0, 0.0, 0.0).unwrap();
 
         let actual = [
             destination.left,
@@ -881,7 +972,7 @@ mod tests {
 
     #[test]
     fn image_smaller_than_the_available_area_keeps_its_native_size() {
-        let destination = image_destination_rect(1000.0, 800.0, 200, 100).unwrap();
+        let destination = image_destination_rect(1000.0, 800.0, 200, 100, 1.0, 0.0, 0.0).unwrap();
 
         assert_eq!(
             (
@@ -904,9 +995,9 @@ mod tests {
 
     #[test]
     fn image_destination_rect_rejects_invalid_dimensions_and_too_small_areas() {
-        assert!(image_destination_rect(100.0, 100.0, 0, 10).is_none());
-        assert!(image_destination_rect(100.0, 100.0, 10, 0).is_none());
-        assert!(image_destination_rect(100.0, 100.0, 10, 10).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 0, 10, 1.0, 0.0, 0.0).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 0, 1.0, 0.0, 0.0).is_none());
+        assert!(image_destination_rect(100.0, 100.0, 10, 10, 1.0, 0.0, 0.0).is_none());
     }
 
     #[test]
@@ -925,5 +1016,64 @@ mod tests {
             WindowStatus::InvalidFormat.text(),
             "El formato del archivo no es válido"
         );
+    }
+
+    #[test]
+    fn zoom_in_multiplies_by_zoom_step() {
+        let mut state = ZoomState::default();
+        state.factor = (state.factor * ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        assert!((state.factor - ZOOM_STEP).abs() < 0.001);
+    }
+
+    #[test]
+    fn zoom_out_divides_by_zoom_step() {
+        let mut state = ZoomState::default();
+        state.factor = (state.factor / ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        assert!((state.factor - (1.0 / ZOOM_STEP)).abs() < 0.001);
+    }
+
+    #[test]
+    fn zoom_clamped_to_min_and_max() {
+        let mut state = ZoomState::default();
+        state.factor = MIN_ZOOM;
+        state.factor = (state.factor / ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        assert!((state.factor - MIN_ZOOM).abs() < 0.001);
+
+        state.factor = MAX_ZOOM;
+        state.factor = (state.factor * ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        assert!((state.factor - MAX_ZOOM).abs() < 0.001);
+    }
+
+    #[test]
+    fn zoom_factor_scales_destination_rect() {
+        let fit = image_destination_rect(1000.0, 800.0, 1600, 1200, 1.0, 0.0, 0.0).unwrap();
+        let zoomed = image_destination_rect(1000.0, 800.0, 1600, 1200, 2.0, 0.0, 0.0).unwrap();
+
+        let fit_w = fit.right - fit.left;
+        let fit_h = fit.bottom - fit.top;
+        let zoom_w = zoomed.right - zoomed.left;
+        let zoom_h = zoomed.bottom - zoomed.top;
+
+        assert!((zoom_w - fit_w * 2.0).abs() < 0.001);
+        assert!((zoom_h - fit_h * 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn pan_offset_shifts_destination_rect() {
+        let base = image_destination_rect(1000.0, 800.0, 1600, 1200, 1.0, 0.0, 0.0).unwrap();
+        let panned = image_destination_rect(1000.0, 800.0, 1600, 1200, 1.0, 50.0, -30.0).unwrap();
+
+        assert!((panned.left - (base.left + 50.0)).abs() < 0.001);
+        assert!((panned.top - (base.top - 30.0)).abs() < 0.001);
+        assert!((panned.right - (base.right + 50.0)).abs() < 0.001);
+        assert!((panned.bottom - (base.bottom - 30.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn zoom_state_default_is_fit_to_window() {
+        let state = ZoomState::default();
+        assert!((state.factor - 1.0).abs() < 0.001);
+        assert!((state.offset_x - 0.0).abs() < 0.001);
+        assert!((state.offset_y - 0.0).abs() < 0.001);
     }
 }

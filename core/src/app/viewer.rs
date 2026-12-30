@@ -27,18 +27,24 @@ impl Viewer {
     }
 }
 
-fn show_window(display: &mut Display) -> Result<DisplayHandle, Box<dyn Error>> {
-    display.show_window().map_err(|error| {
-        // No usable render backend (spec 001 RF-22): from Explorer,
-        // explain with a msgbox; from a console the error already
-        // reaches the log in `main` (RF-37).
-        if detect() == LaunchOrigin::Explorer {
-            show_message_box(
-                "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
-            );
-        }
-        Box::from(error) as Box<dyn Error>
-    })
+fn show_window(
+    display: &mut Display,
+    navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
+    navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
+) -> Result<DisplayHandle, Box<dyn Error>> {
+    display
+        .show_window(navigate_sender, navigate_receiver)
+        .map_err(|error| {
+            // No usable render backend (spec 001 RF-22): from Explorer,
+            // explain with a msgbox; from a console the error already
+            // reaches the log in `main` (RF-37).
+            if detect() == LaunchOrigin::Explorer {
+                show_message_box(
+                    "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
+                );
+            }
+            Box::from(error) as Box<dyn Error>
+        })
 }
 
 fn existing_file_with_unsupported_extension(path: &PathBuf) -> bool {
@@ -65,7 +71,7 @@ impl AppRunner for Viewer {
                 // Unsupported extension: the window is already the place
                 // to explain it (spec 001 RF-11), not a pre-window msgbox.
                 let mut display = Display::default();
-                let mut handle = show_window(&mut display)?;
+                let mut handle = show_window(&mut display, None, None)?;
                 handle.show_invalid_format()?;
                 return handle.run().map_err(|e| Box::from(e) as Box<dyn Error>);
             }
@@ -78,7 +84,8 @@ impl AppRunner for Viewer {
         // Show window using Display (without image initially)
         // - UI appears immediately!
         let mut display = Display::default();
-        let handle = show_window(&mut display)?;
+        let (navigate_sender, navigate_receiver) = std::sync::mpsc::channel();
+        let mut handle = show_window(&mut display, Some(navigate_sender), Some(navigate_receiver))?;
         let (preview_width, preview_height) = handle.preview_dimensions();
 
         // Get the sender for background thread to send data
@@ -97,6 +104,25 @@ impl AppRunner for Viewer {
             handle.hwnd(),
             image_sender.clone(),
         );
+
+        // Set navigation callback: when a gallery thumbnail is clicked,
+        // load that image in the background (gallery_current is updated
+        // by the window procedure in WM_LBUTTONUP).
+        let background_loader_for_nav = BackgroundImageLoader::new(&self.config);
+        let hwnd = handle.hwnd();
+        let image_sender_for_nav = image_sender.clone();
+        handle.set_navigate_callback(Box::new(move |path: PathBuf| {
+            // Re-create FileInfo from the clicked path to load it.
+            if let Ok(file_info) = FileInfo::from_path(&path) {
+                background_loader_for_nav.begin_load(
+                    &file_info,
+                    preview_width,
+                    preview_height,
+                    hwnd,
+                    image_sender_for_nav.clone(),
+                );
+            }
+        }));
 
         // Load gallery thumbnails in background for all images in the folder
         // (spec 002 T15): 64x64 for the current image, 40x40 for neighbors.

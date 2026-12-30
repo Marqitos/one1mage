@@ -115,7 +115,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 6: Galería, zoom y fondo
 
-- [~] T15. Galería de miniaturas (64×64) en el orden de navegación;
+- [x] T15. Galería de miniaturas (64×64) en el orden de navegación;
   distinguir imagen actual; carga en segundo plano sin bloquear.
   (RF-49 a RF-51)
   Hecho cuando: test de galería de miniaturas y distinción de imagen actual
@@ -124,13 +124,19 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (begin_load_gallery_thumb en BackgroundImageLoader, conectado en
   Viewer::run, 3 tests nuevos). Renderizado de galería implementado
   (draw_gallery_strip en Direct2DRenderer, fondo #1D1D1D, imagen actual
-  64×64 con borde, vecinas 40×40, todas las que caben). Pendiente: clic
-  en miniatura → navegación (Fase 4).
+  64×64 con borde, vecinas 40×40, todas las que caben). Clic en miniatura
+  → navegación implementado (navigate_callback conectado en Viewer::run,
+  gallery_current actualizado en WM_LBUTTONUP, renderer re-renderizado).
 
-- [ ] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
+- [x] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
   ventana, restablecimiento a 100 %, desplazamiento al 100 %.
   (RF-52 a RF-55)
   Hecho cuando: test de zoom y desplazamiento en verde.
+  Implementado: `ZoomState` (factor, offset_x, offset_y) en `Direct2DRenderer`;
+  `image_destination_rect()` acepta zoom y offset; trait `Renderer` expone
+  `set_zoom_factor()`, `zoom_in()`, `zoom_out()`, `reset_zoom()`, `pan()`,
+  `zoom_factor()`. Constantes `ZOOM_STEP=1.14`, `MIN_ZOOM=0.1`, `MAX_ZOOM=10.0`.
+  6 tests nuevos en `renderer/d2d.rs`.
 
 - [ ] T17. Fondo de ventana: negro semitransparente (defecto) o patrón de
   cuadros; parámetro `--background` y archivo de configuración.

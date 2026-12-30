@@ -29,6 +29,12 @@ pub const GALLERY_HEIGHT_DIP: f32 = 64.0;
 pub const THUMB_SIZE_DIP: f32 = 40.0;
 /// Thumbnail size for the current image in the gallery strip (in DIPs).
 pub const CURRENT_THUMB_SIZE_DIP: f32 = 64.0;
+/// Zoom step factor per step (multiply/divide by this).
+pub const ZOOM_STEP: f32 = 1.14;
+/// Minimum zoom factor (fit-to-window is 1.0, can go smaller).
+pub const MIN_ZOOM: f32 = 0.1;
+/// Maximum zoom factor.
+pub const MAX_ZOOM: f32 = 10.0;
 
 /// Renderer configuration
 #[derive(Debug, Clone)]
@@ -106,6 +112,36 @@ pub trait Renderer {
         _current: Option<&PathBuf>,
     ) -> Result<()> {
         Ok(())
+    }
+
+    /// Set the zoom factor (1.0 = fit to window, >1.0 = zoom in, <1.0 = zoom out).
+    fn set_zoom_factor(&mut self, _factor: f32) -> Result<()> {
+        Ok(())
+    }
+
+    /// Zoom in by one step (multiply by zoom step).
+    fn zoom_in(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Zoom out by one step (divide by zoom step).
+    fn zoom_out(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Reset zoom to fit-to-window (factor 1.0) and clear pan offset.
+    fn reset_zoom(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Pan the image by the given offset in DIPs.
+    fn pan(&mut self, _dx: f32, _dy: f32) -> Result<()> {
+        Ok(())
+    }
+
+    /// Get the current zoom factor.
+    fn zoom_factor(&self) -> f32 {
+        1.0
     }
 
     /// Backend name for diagnostics (`Direct2DComposition`, `Direct2D`, `Gdi`).

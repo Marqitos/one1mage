@@ -6,8 +6,13 @@
 //! - Title bar / caption area
 //! - Client area
 
-use crate::renderer::{CLOSE_BUTTON_RADIUS_DIP, IMAGE_MARGIN_DIP};
+use crate::renderer::{
+    CLOSE_BUTTON_RADIUS_DIP, CURRENT_THUMB_SIZE_DIP, GALLERY_HEIGHT_DIP, IMAGE_MARGIN_DIP,
+    THUMB_SIZE_DIP,
+};
 use crate::window::win32::AppWindow;
+use image::RgbaImage;
+use std::path::PathBuf;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
@@ -103,6 +108,73 @@ pub fn close_button_contains(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> O
     Some(close_button_contains_dip(x, y, width_dip))
 }
 
+/// Determine which gallery thumbnail was clicked, if any.
+///
+/// Returns the path of the clicked thumbnail, or None if the click was
+/// outside the gallery strip or on no thumbnail.
+pub fn gallery_click_path(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> Option<PathBuf> {
+    if state.gallery_thumbnails.is_empty() || state.gallery_height_px <= 0 {
+        return None;
+    }
+
+    let (width, height) = client_size(hwnd).ok()?;
+    let dpi_scale = state.dpi.max(1) as f32 / 96.0;
+    let x = (lparam.0 as u16 as i16) as f32 / dpi_scale;
+    let y = ((lparam.0 >> 16) as u16 as i16) as f32 / dpi_scale;
+    let width_dip = width as f32 / dpi_scale;
+    let height_dip = height as f32 / dpi_scale;
+
+    // Click must be in the gallery strip at the bottom
+    let gallery_top = height_dip - GALLERY_HEIGHT_DIP;
+    if y < gallery_top || y > height_dip || x < 0.0 || x > width_dip {
+        return None;
+    }
+
+    // Build ordered list of thumbnails (same order as renderer)
+    let mut thumbnails: Vec<(&PathBuf, &RgbaImage)> = state.gallery_thumbnails.iter().collect();
+    thumbnails.sort_by(|a, b| a.0.cmp(b.0));
+
+    let current_index = state
+        .gallery_current
+        .as_ref()
+        .and_then(|c| thumbnails.iter().position(|(p, _)| *p == c));
+
+    let current_size = CURRENT_THUMB_SIZE_DIP;
+    let neighbor_size = THUMB_SIZE_DIP;
+    let spacing = 8.0;
+
+    let total_width: f32 = thumbnails
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            if current_index == Some(i) {
+                current_size
+            } else {
+                neighbor_size
+            }
+        })
+        .sum::<f32>()
+        + spacing * (thumbnails.len() as f32 - 1.0);
+
+    let mut x_pos = ((width_dip - total_width) / 2.0).max(0.0);
+
+    for (i, (path, _)) in thumbnails.iter().enumerate() {
+        let size = if current_index == Some(i) {
+            current_size
+        } else {
+            neighbor_size
+        };
+        let rect_left = x_pos;
+        let rect_right = x_pos + size;
+        if x >= rect_left && x <= rect_right {
+            return Some((*path).clone());
+        }
+        x_pos += size + spacing;
+    }
+
+    None
+}
+
 /// Get client size in pixels
 fn client_size(hwnd: HWND) -> Result<(u32, u32)> {
     let mut rect = RECT::default();
@@ -170,6 +242,9 @@ mod tests {
             failure: None,
             config: crate::window::WindowConfig::default(),
             image_receiver: None,
+            navigate_sender: None,
+            navigate_receiver: None,
+            navigate_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,

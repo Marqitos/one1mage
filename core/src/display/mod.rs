@@ -13,6 +13,7 @@ use crate::renderer::Renderer;
 use crate::window::{Window, WindowConfig};
 use image::RgbaImage;
 use log::debug;
+use std::path::PathBuf;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::Result;
 
@@ -89,6 +90,11 @@ impl DisplayHandle {
         self.window.show_invalid_format()
     }
 
+    /// Set the navigation callback invoked when a gallery thumbnail is clicked.
+    pub fn set_navigate_callback(&mut self, callback: Box<dyn FnMut(PathBuf)>) {
+        self.window.set_navigate_callback(callback);
+    }
+
     /// Send image from background thread (posts WM_IMAGE_LOADED message)
     pub fn send_image(&self, message: LoadMessage) -> Result<()> {
         if let Some(sender) = &self.image_sender {
@@ -138,15 +144,24 @@ impl Display {
 
     /// Show the preview window without an image, returns a handle for async image loading
     /// and the preview dimensions for loading the appropriate image size.
-    pub fn show_window(&mut self) -> Result<DisplayHandle> {
+    pub fn show_window(
+        &mut self,
+        navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
+        navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
+    ) -> Result<DisplayHandle> {
         // Create a channel for background image loading
         let (tx, rx) = std::sync::mpsc::channel();
 
         // Create window first (without image) with the receiver. The
         // renderer is created once, inside the native window, through
         // the display factory (composition -> Direct2D -> GDI).
-        let mut window =
-            Window::new_with_receiver(self.config.window.clone(), self.config.clone(), Some(rx))?;
+        let mut window = Window::new_with_receiver(
+            self.config.window.clone(),
+            self.config.clone(),
+            Some(rx),
+            navigate_sender,
+            navigate_receiver,
+        )?;
 
         // Get window size and DPI for renderer creation
         let (width, height) = crate::window::win32::client_size(window.hwnd())?;
@@ -188,7 +203,7 @@ impl Display {
 
     /// Show an image in a window with automatic renderer selection (legacy method)
     pub fn show_image(&mut self, image: RgbaImage) -> Result<()> {
-        let mut handle = self.show_window()?;
+        let mut handle = self.show_window(None, None)?;
         handle.set_image(image)?;
         handle.run()
     }
@@ -650,6 +665,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            navigate_sender: None,
+            navigate_receiver: None,
+            navigate_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,

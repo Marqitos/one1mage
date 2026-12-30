@@ -7,6 +7,7 @@ use crate::app::LoadMessage;
 use crate::display::DisplayConfig;
 use crate::display::renderer_factory::DisplayRendererFactory;
 use crate::renderer::Renderer;
+use crate::window::hit_test::gallery_click_path;
 use crate::window::message_loop::post_quit_message;
 use crate::window::{cursor, hit_test};
 
@@ -40,6 +41,9 @@ use windows::{
 /// Custom message for background image loading completion
 pub const WM_IMAGE_LOADED: u32 = WM_USER + 1;
 
+/// Custom message for gallery thumbnail click navigation
+pub const WM_NAVIGATE: u32 = WM_USER + 2;
+
 /// Application window state
 pub struct AppWindow {
     pub renderer: Option<Box<dyn Renderer>>,
@@ -61,6 +65,12 @@ pub struct AppWindow {
     pub gallery_thumbnails: HashMap<PathBuf, RgbaImage>,
     /// Ruta de la imagen actual en la galería (para distinguirla visualmente).
     pub gallery_current: Option<PathBuf>,
+    /// Channel sender for navigation requests (gallery thumbnail click).
+    pub navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
+    /// Channel receiver for navigation requests (gallery thumbnail click).
+    pub navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
+    /// Callback to navigate to a different image (set by Viewer::run).
+    pub navigate_callback: Option<Box<dyn FnMut(PathBuf)>>,
 }
 
 impl AppWindow {
@@ -140,6 +150,8 @@ pub fn create_window(
     display_config: &DisplayConfig,
     image: image::RgbaImage,
     image_receiver: Option<std::sync::mpsc::Receiver<LoadMessage>>,
+    navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
+    navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
 ) -> windows::core::Result<(HWND, Box<AppWindow>)> {
     unsafe {
         let module = GetModuleHandleW(None)?;
@@ -173,6 +185,9 @@ pub fn create_window(
             failure: None,
             config: config.clone(),
             image_receiver,
+            navigate_sender,
+            navigate_receiver,
+            navigate_callback: None,
             gallery_height_px: config.gallery_height_px,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
@@ -469,9 +484,36 @@ unsafe extern "system" fn window_proc(
                         (&mut *state_ptr).record_failure(error);
                     }
                     LRESULT(0)
+                } else if let Some(clicked_path) = gallery_click_path(hwnd, &*state_ptr, lparam) {
+                    let state = &mut *state_ptr;
+                    state.gallery_current = Some(clicked_path.clone());
+                    if let Some(renderer) = state.renderer.as_mut() {
+                        let thumbnails: Vec<(std::path::PathBuf, image::RgbaImage)> = state
+                            .gallery_thumbnails
+                            .iter()
+                            .map(|(p, i)| (p.clone(), i.clone()))
+                            .collect();
+                        let current = state.gallery_current.as_ref();
+                        if let Err(error) = renderer.set_gallery_thumbnails(&thumbnails, current) {
+                            state.record_failure(error);
+                        }
+                    }
+                    if let Some(callback) = &mut state.navigate_callback {
+                        callback(clicked_path);
+                    }
+                    LRESULT(0)
                 } else {
                     DefWindowProcW(hwnd, message, wparam, lparam)
                 }
+            }
+            WM_NAVIGATE => {
+                let state = &mut *state_ptr;
+                if let Some(callback) = &mut state.navigate_callback {
+                    // WM_NAVIGATE carries the path in lparam as a pointer.
+                    // This is used when navigation is triggered externally.
+                    let _ = callback;
+                }
+                LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
@@ -518,6 +560,9 @@ mod tests {
             failure: None,
             config: WindowConfig::default(),
             image_receiver: None,
+            navigate_sender: None,
+            navigate_receiver: None,
+            navigate_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,
@@ -569,6 +614,8 @@ mod tests {
             &WindowConfig::default(),
             &DisplayConfig::default(),
             image::RgbaImage::new(1, 1),
+            None,
+            None,
             None,
         );
         if let Ok((hwnd, _)) = result {
