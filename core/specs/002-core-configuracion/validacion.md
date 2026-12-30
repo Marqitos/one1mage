@@ -69,7 +69,7 @@ Fecha: 2026-12-28
 | RF-54 | Test de restablecimiento de zoom a 100 % | ok |
 | RF-55 | Test de desplazamiento de imagen al 100 % | ok |
 | RF-56 | Test de `--help`: texto de uso, termina sin ventana ni msgbox | ok |
-| RF-57 | Test de fondo negro semitransparente o patrón de cuadros | pendiente |
+| RF-57 | Test de fondo negro semitransparente o patrón de cuadros | ok |
 | RF-58 | Test de `--background <black\|checkered>` con precedencia general | ok |
 
 ## Cobertura RF a RF

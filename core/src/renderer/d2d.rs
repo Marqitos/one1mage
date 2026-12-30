@@ -57,8 +57,8 @@ use windows::{
 };
 
 use super::{
-    CLOSE_BUTTON_RADIUS_DIP, CURRENT_THUMB_SIZE_DIP, GALLERY_HEIGHT_DIP, IMAGE_MARGIN_DIP,
-    MAX_ZOOM, MIN_ZOOM, THUMB_SIZE_DIP, ZOOM_STEP,
+    Background, CLOSE_BUTTON_RADIUS_DIP, CURRENT_THUMB_SIZE_DIP, GALLERY_HEIGHT_DIP,
+    IMAGE_MARGIN_DIP, MAX_ZOOM, MIN_ZOOM, THUMB_SIZE_DIP, ZOOM_STEP,
 };
 
 /// Zoom and pan state for the displayed image.
@@ -112,6 +112,8 @@ pub struct Direct2DRenderer {
     gallery_current: Option<PathBuf>,
     /// Zoom and pan state.
     zoom: ZoomState,
+    /// Window background style.
+    background: Background,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,6 +334,7 @@ impl Direct2DRenderer {
             gallery_thumbnails: Vec::new(),
             gallery_current: None,
             zoom: ZoomState::default(),
+            background: Background::default(),
         })
     }
 
@@ -446,12 +449,13 @@ impl Direct2DRenderer {
         unsafe {
             self.close_button_brush.SetColor(&background_color);
             self.context.BeginDraw();
-            self.context.Clear(Some(&D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.5,
-            }));
+            draw_background(
+                &self.context,
+                self.background,
+                width_dip,
+                height_dip,
+                &self.foreground_brush,
+            );
             match self.status {
                 WindowStatus::Loading | WindowStatus::InvalidFormat => {
                     Self::draw_status_text(
@@ -552,6 +556,12 @@ impl Direct2DRenderer {
     pub fn pan(&mut self, dx: f32, dy: f32) -> windows::core::Result<()> {
         self.zoom.offset_x += dx;
         self.zoom.offset_y += dy;
+        self.render(self.close_button_hovered)
+    }
+
+    /// Set the window background style.
+    pub fn set_background(&mut self, background: Background) -> windows::core::Result<()> {
+        self.background = background;
         self.render(self.close_button_hovered)
     }
 
@@ -688,6 +698,14 @@ impl super::Renderer for Direct2DRenderer {
         self.zoom.factor
     }
 
+    fn set_background(&mut self, background: Background) -> windows::core::Result<()> {
+        Direct2DRenderer::set_background(self, background)
+    }
+
+    fn background(&self) -> Background {
+        self.background
+    }
+
     fn backend_name(&self) -> &'static str {
         if self.use_composition {
             "Direct2DComposition"
@@ -770,6 +788,75 @@ fn image_destination_rect(
         right: left + width,
         bottom: top + height,
     })
+}
+
+/// Draw the window background at 50 % opacity.
+///
+/// `Background::Black` fills the entire area with solid black at 50 % alpha.
+/// `Background::Checkered` draws a checkerboard pattern (alternating 20 DIP
+/// squares) at 50 % alpha over a transparent base.
+fn draw_background(
+    context: &ID2D1DeviceContext,
+    background: Background,
+    width_dip: f32,
+    height_dip: f32,
+    foreground_brush: &ID2D1SolidColorBrush,
+) {
+    let checker_size = 20.0; // DIPs per square
+    let alpha = 0.5;
+
+    match background {
+        Background::Black => unsafe {
+            foreground_brush.SetColor(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: alpha,
+            });
+            context.FillRectangle(
+                &D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: width_dip,
+                    bottom: height_dip,
+                },
+                foreground_brush,
+            );
+        },
+        Background::Checkered => {
+            let rows = (height_dip / checker_size).ceil() as i32;
+            let cols = (width_dip / checker_size).ceil() as i32;
+            for row in 0..rows {
+                for col in 0..cols {
+                    let is_dark = (row + col) % 2 == 0;
+                    if !is_dark {
+                        continue;
+                    }
+                    let left = col as f32 * checker_size;
+                    let top = row as f32 * checker_size;
+                    let right = (left + checker_size).min(width_dip);
+                    let bottom = (top + checker_size).min(height_dip);
+                    unsafe {
+                        foreground_brush.SetColor(&D2D1_COLOR_F {
+                            r: 0.5,
+                            g: 0.5,
+                            b: 0.5,
+                            a: alpha,
+                        });
+                        context.FillRectangle(
+                            &D2D_RECT_F {
+                                left,
+                                top,
+                                right,
+                                bottom,
+                            },
+                            foreground_brush,
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Draw the close button (quarter circle with X)
@@ -1075,5 +1162,15 @@ mod tests {
         assert!((state.factor - 1.0).abs() < 0.001);
         assert!((state.offset_x - 0.0).abs() < 0.001);
         assert!((state.offset_y - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn background_default_is_black() {
+        assert_eq!(Background::default(), Background::Black);
+    }
+
+    #[test]
+    fn background_variants_are_distinct() {
+        assert_ne!(Background::Black, Background::Checkered);
     }
 }

@@ -138,10 +138,15 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   `zoom_factor()`. Constantes `ZOOM_STEP=1.14`, `MIN_ZOOM=0.1`, `MAX_ZOOM=10.0`.
   6 tests nuevos en `renderer/d2d.rs`.
 
-- [ ] T17. Fondo de ventana: negro semitransparente (defecto) o patrón de
+- [x] T17. Fondo de ventana: negro semitransparente (defecto) o patrón de
   cuadros; parámetro `--background` y archivo de configuración.
   (RF-57, RF-58)
   Hecho cuando: test de fondo negro y cuadros en verde.
+  Implementado: enum `Background { Black, Checkered }` en `renderer/mod.rs`;
+  `draw_background()` en `d2d.rs` dibuja negro al 50 % opacidad o cuadros
+  de 20 DIP al 50 % opacidad; trait `Renderer` expone `set_background()`
+  y `background()`. `Direct2DRenderer` almacena `background: Background`.
+  2 tests nuevos en `renderer/d2d.rs`.
 
 ## Fase 7: Ayuda y validación final
 

@@ -65,6 +65,16 @@ pub enum D3DFeatureLevel {
     Level10_0,
 }
 
+/// Window background style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Background {
+    /// Solid black at 50 % opacity.
+    #[default]
+    Black,
+    /// Checkerboard pattern at 50 % opacity.
+    Checkered,
+}
+
 impl D3DFeatureLevel {
     pub fn to_raw(self) -> windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL {
         match self {
@@ -142,6 +152,16 @@ pub trait Renderer {
     /// Get the current zoom factor.
     fn zoom_factor(&self) -> f32 {
         1.0
+    }
+
+    /// Set the window background style (black or checkered, both at 50 % opacity).
+    fn set_background(&mut self, _background: Background) -> Result<()> {
+        Ok(())
+    }
+
+    /// Get the current background style.
+    fn background(&self) -> Background {
+        Background::Black
     }
 
     /// Backend name for diagnostics (`Direct2DComposition`, `Direct2D`, `Gdi`).
