@@ -5,6 +5,7 @@
   "error.path_not_found": "La ruta no existe:\n{path}",
   "error.not_a_file": "La ruta no apunta a un archivo:\n{path}",
   "usage.header": "uso: {program} [opciones] <ruta-de-imagen>",
+  "error.no_render_backend": "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
   "usage.options": "Opciones:\n  --config:<ruta>    archivo de configuración (ruta o localappdata|appdata|programdata)\n  --lang <es|en>      idioma de los mensajes al usuario\n  --log <nivel>       nivel de registro (off|error|warn|info|debug|trace)\n  --verbose           equivalente a --log=debug\n  --storage:<ruta>    carpeta de almacenamiento (datos y caché)\n  --backend <gdi|d2d|composition>  backend de renderizado preferido\n  --force-software    renderizar por software (GDI) aunque se indique otro backend\n  --background <black|checkered>  fondo tras la imagen\n  --help              mostrar esta ayuda y terminar\n\nEl primer argumento posicional es la ruta de la imagen a abrir.",
   "app.title": "One1mage"
 }

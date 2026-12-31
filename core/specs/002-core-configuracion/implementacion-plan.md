@@ -224,7 +224,7 @@ fn manage_memory(
    D. current_index = posición actual en listado
    E. load_picasa_ini(folder) - metadatos por imagen (RF-37/39/40/41)
    F. load_desktop_ini(folder) - nombre localizado (RF-42/43/46/47)
-   G. load_1mage_json(folder) - ajustes usuario (RF-38/40/41)
+   G. load_1mage_xml(folder) - ajustes usuario (RF-38/40/41)
    H. background_loader.begin_load(&file_info, ...) - imagen actual (YA EXISTE)
    I. Iniciar precargas RF-34:
       - preview_next/prev en segundo plano
