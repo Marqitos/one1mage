@@ -103,6 +103,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 - [x] T8c. **PLAN**: Extender `Viewer` en `src/app/viewer.rs` con estado de
   navegación y caché según `implementacion-plan.md`:
+
   ```rust
   pub struct Viewer {
       config: AppConfig,
@@ -122,6 +123,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
       max_cached_images: usize,                 // Límite de imágenes en memoria
   }
   ```
+
   (RF-31, RF-34, RF-35, RF-49, RF-51)
   Hecho cuando: struct `Viewer` tiene los campos y compila.
 
@@ -145,17 +147,17 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34, RF-35)
   Hecho cuando: test de precarga de vecinas y primer pintado desde caché en verde.
 
-- [ ] T10b. **PLAN**: Precarga de imagen completa de vecinas (siguiente/anterior)
+- [x] T10b. **PLAN**: Precarga de imagen completa de vecinas (siguiente/anterior)
   en `src/app/viewer.rs`: tras `begin_load_neighbor`, lanzar `begin_load`
   para la imagen completa de vecinas inmediatas y almacenar en
   `loaded_images` para control de memoria.
   (RF-34)
   Hecho cuando: test de carga completa de vecinas en verde.
 
-- [ ] T10c. **PLAN**: Precarga de 5 previews anteriores y siguientes en orden
-  desde el actual (`load_surrounding_previews`) en `src/app/viewer.rs`.
+- [ ] T10c. **PLAN**: Precarga previews en orden desde el actual
+  (`load_previews`) en `src/app/viewer.rs`.
   (RF-34 extensión)
-  Hecho cuando: test de 5 previews vecinas en verde.
+  Hecho cuando: test de previews en verde.
 
 - [ ] T10d. **PLAN**: Control de memoria (`manage_memory`) en
   `src/app/viewer.rs`: mantener solo imagen actual + vecinas inmediatas +

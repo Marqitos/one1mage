@@ -8,6 +8,7 @@ use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
 use image::RgbaImage;
 use log::error;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
@@ -20,16 +21,16 @@ pub struct Viewer {
     program: OsString,
 
     // Estado de navegación (RF-30 a RF-36)
-    folder_listing: Option<FolderListing>, // Lista ordenada de la carpeta actual
-    current_index: Option<usize>,          // Índice de la imagen actual en el listado
+    folder_listing: RefCell<Option<FolderListing>>, // Lista ordenada de la carpeta actual
+    current_index: RefCell<Option<usize>>,          // Índice de la imagen actual en el listado
 
     // Precargas RF-34: previews de vecinas
-    previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
-    thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
+    previews: RefCell<HashMap<PathBuf, RgbaImage>>, // Previews precargadas
+    thumbnails: RefCell<HashMap<PathBuf, RgbaImage>>, // Thumbnails precargados
 
     // Control de memoria
-    loaded_images: Vec<PathBuf>, // Rutas de imágenes completamente cargadas
-    max_cached_images: usize,    // Límite de imágenes en memoria
+    loaded_images: RefCell<Vec<PathBuf>>, // Rutas de imágenes completamente cargadas
+    max_cached_images: usize,             // Límite de imágenes en memoria
 }
 
 impl Viewer {
@@ -40,15 +41,15 @@ impl Viewer {
             program,
 
             // Estado de navegación (RF-30 a RF-36)
-            folder_listing: None,
-            current_index: None,
+            folder_listing: RefCell::new(None),
+            current_index: RefCell::new(None),
 
             // Precargas RF-34: previews de vecinas
-            previews: HashMap::new(),
-            thumbnails: HashMap::new(),
+            previews: RefCell::new(HashMap::new()),
+            thumbnails: RefCell::new(HashMap::new()),
 
             // Control de memoria
-            loaded_images: Vec::new(),
+            loaded_images: RefCell::new(Vec::new()),
             max_cached_images: 3, // Mantener: actual + vecinas inmediatas + 1 otra
         }
     }
@@ -123,6 +124,15 @@ impl AppRunner for Viewer {
 
         // Create background image loader
         let background_loader = BackgroundImageLoader::new(&self.config);
+
+        // Load folder listing and determine current index
+        let listing = FolderListing::from_file_info(&file_info)?;
+        let current_index = *listing.current_index();
+
+        // Store folder listing and current index for navigation
+        *self.folder_listing.borrow_mut() = Some(listing);
+        *self.current_index.borrow_mut() = current_index;
+
         // Load image in background and send to UI thread
         background_loader.begin_load(
             &file_info,
@@ -131,6 +141,60 @@ impl AppRunner for Viewer {
             handle.hwnd(),
             image_sender.clone(),
         );
+
+        // T10b: Precarga de imagen completa de vecinas (siguiente/anterior)
+        // después de begin_load_neighbor, lanzar begin_load para la imagen
+        // completa de vecinas inmediatas y almacenar en loaded_images
+        // para control de memoria.
+        if let Some(listing) = self.folder_listing.borrow().as_ref() {
+            let files: Vec<_> = listing.files().cloned().collect();
+            let total = files.len();
+            let current = current_index.unwrap_or(0);
+
+            // Siguiente (RF-32)
+            if current + 1 < total {
+                let next_file = &files[current + 1];
+                // Precargar preview del vecino siguiente
+                background_loader.begin_load_neighbor(
+                    next_file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                // Precargar imagen completa del vecino siguiente
+                background_loader.begin_load(
+                    next_file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                self.loaded_images.borrow_mut().push(next_file.path());
+            }
+
+            // Anterior (RF-33)
+            if current > 0 {
+                let prev_file = &files[current - 1];
+                // Precargar preview del vecino anterior
+                background_loader.begin_load_neighbor(
+                    prev_file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                // Precargar imagen completa del vecino anterior
+                background_loader.begin_load(
+                    prev_file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                self.loaded_images.borrow_mut().push(prev_file.path());
+            }
+        }
 
         // Set navigation callback: when a gallery thumbnail is clicked,
         // load that image in the background (gallery_current is updated
@@ -153,7 +217,7 @@ impl AppRunner for Viewer {
 
         // Load gallery thumbnails in background for all images in the folder
         // (spec 002 T15): 64x64 for the current image, 40x40 for neighbors.
-        if let Ok(listing) = FolderListing::from_file_info(&file_info) {
+        if let Some(listing) = self.folder_listing.borrow().as_ref() {
             let current_index = *listing.current_index();
             for (index, file_info) in listing.files().collect::<Vec<_>>().into_iter().enumerate() {
                 let thumb_size = if Some(index) == current_index { 64 } else { 40 };
