@@ -5,10 +5,10 @@
 Implementar el flujo completo solicitado:
 
 1. Cargar imagen actual (preview + completa + thumbnail) - YA IMPLEMENTADO en background_loader.rs
-2. Cargar lista de archivos para navegar - PARCIAL en FolderInfo/FolderListing
-3. Cargar thumbnail de todos los archivos - PARCIAL
-4. Cargar picasa.ini, desktop.ini, 1mage.json - NUEVO
-5. Cargar preview del anterior y siguiente - NUEVO
+2. Cargar picasa.ini, desktop.ini, 1mage.json - NUEVO
+3. Cargar lista de archivos para navegar - PARCIAL en FolderInfo/FolderListing
+4. Cargar thumbnail de todos los archivos - PARCIAL
+5. Cargar preview de resto de archivos, empezando por: anterior y siguiente, y siguiendo ese orden - NUEVO
 6. Cargar imagen completa del anterior y siguiente - NUEVO
 7. Generar thumbnails necesarios - NUEVO
 8. Cargar previews de 5 anteriores y siguientes - NUEVO
@@ -31,10 +31,8 @@ pub struct Viewer {
     current_index: Option<usize>,           // Índice de la imagen actual en el listado
     
     // Precargas RF-34: previews de vecinas
-    preview_next_cached: Option<RgbaImage>, // Preview precargada de imagen siguiente
-    preview_prev_cached: Option<RgbaImage>, // Preview precargada de imagen anterior
-    thumbnail_next_cached: Option<RgbaImage>, // Thumbnail precargada de imagen siguiente
-    thumbnail_prev_cached: Option<RgbaImage>, // Thumbnail precargada de imagen anterior
+    previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
+    thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
     
     // Control de memoria
     loaded_images: Vec<PathBuf>,              // Rutas de imágenes completamente cargadas

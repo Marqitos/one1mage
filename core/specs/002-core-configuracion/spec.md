@@ -362,3 +362,7 @@ ejecución desde el registro.
   especifican solo por comportamiento en esta spec; el aspecto visual
   se define en `core/docs/UI/ui.md` (basado en el prototipo
   `core/docs/UI/viewer.svg`), fuera de esta spec.]
+
+## Documentos relacionados
+
+- [`implementacion-plan.md`](implementacion-plan.md) — Plan de implementación detallado con arquitectura, estructuras de estado, fases y checklist de validación.

@@ -6,19 +6,31 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 ## Fase 1: CLI y configuración
 
 - [x] T1. Parseo de argumentos de línea de comandos en `src/cli/mod.rs`:
-  `--config`, `--lang`, `--log`, `--storage`, `--backend`, `--force-software`,
-  `--background`, `--verbose`, `--help` y el argumento posicional de imagen.
-  `--config` acepta rutas y palabras clave `localappdata|appdata|programdata`.
-  `--verbose` equivale a `--log=debug`. Usa `lexopt`.
+  `--config`, `--lang`, `--log`, `--backend`, `--background`, `--verbose`,
+  `--help` y el argumento posicional de imagen.
+  `--config` acepta: ruta a archivo `config.json`, carpeta donde buscar
+  `config.json` (se crea si no existe), o palabras clave
+  `localappdata|appdata|programdata`. `--verbose` equivale a `--log=debug`.
+  Usa `lexopt`. Eliminado `--force-software` (usar `--backend gdi`).
+  Eliminado `--storage` (el storage deriva de la carpeta de config).
   (RF-1 a RF-10, RF-56, RF-58)
   Hecho cuando: tests de `cli::parse` con todas las opciones en cualquier
   orden, `--help` sin imagen, y argumento posicional primero en verde.
 
+- [x] T1b. Resolución de storage desde carpeta de config en `src/cli/mod.rs`:
+  `resolve_config_file` devuelve `(ConfigFile, Option<PathBuf>)` donde el
+  segundo elemento es la carpeta de storage. Si `--config` es carpeta,
+  esa carpeta es el storage; si es archivo, su carpeta contenedora;
+  si búsqueda automática, carpeta donde está `config.json`; si no hay
+  config, `LOCALAPPDATA\One1mage\`. Carpeta inexistente se intenta crear.
+  (RF-1, RF-2, RF-7)
+  Hecho cuando: tests de resolución de storage en verde.
+
 - [x] T2. Carga de `config.json` y precedencia de valores en
   `src/app/app_config.rs`: CLI > archivo > defecto; resolución de idioma
   CLI > config > sistema > inglés; tolerancia a valores corruptos.
-  `--config` acepta rutas y palabras clave `localappdata|appdata|programdata`.
-  `--verbose` equivale a `--log=debug`.
+  `apply_precedence` recibe `config_storage_dir` como 4º parámetro.
+  Eliminados `force_software` y `storage` de `CliConfigValues` y `ConfigFile`.
   (RF-1 a RF-4, RF-11 a RF-13)
   Hecho cuando: tests de carga de archivo, precedencia, valor corrupto
   ignorado con aviso en registro, y resolución de idioma en verde.
@@ -54,6 +66,15 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de preview cacheada corrupta se regenera automáticamente
   en verde.
 
+- [x] T5b. Carga completa de imagen en segundo plano (`begin_load`) en
+  `src/app/background_loader.rs`: lectura de prefijo (64K), hash 64K,
+  búsqueda de candidato en BD, primer pintado desde caché o miniatura
+  transitoria de Windows, decodificación escalada (preview), decodificación
+  completa, hash completo, guardado en BD, guardado de preview y miniatura
+  en caché. Todo en hilo separado con logging de tiempos por fase.
+  (RF-23, RF-25, RF-26, RF-27, RF-28)
+  Hecho cuando: test de carga completa con logging de fases en verde.
+
 - [x] T6. Manejo explícito de fallos de escritura en caché: aviso en registro
   y continuar sin caché en `src/app/background_loader.rs` y
   `src/storage/file_system.rs`.
@@ -74,6 +95,36 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-29, RF-30)
   Hecho cuando: test de filtrado de imágenes y orden natural/Explorador en verde.
 
+- [x] T8b. `FolderListing` en `src/files.rs`: `from_path` construye la lista
+  ordenada, `current_index` posiciona la imagen actual, `next()`/`previous()`
+  navegan con detención en extremos (RF-36). Tests de orden y navegación.
+  (RF-29, RF-30, RF-31, RF-36)
+  Hecho cuando: tests de `folder_listing_*` en verde.
+
+- [ ] T8c. **PLAN**: Extender `Viewer` en `src/app/viewer.rs` con estado de
+  navegación y caché según `implementacion-plan.md`:
+  ```rust
+  pub struct Viewer {
+      config: AppConfig,
+      path: PathBuf,
+      program: OsString,
+      
+      // Estado de navegación (RF-30 a RF-36)
+      folder_listing: Option<FolderListing>,  // Lista ordenada de la carpeta actual
+      current_index: Option<usize>,           // Índice de la imagen actual en el listado
+      
+      // Precargas RF-34: previews de vecinas
+      previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
+      thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
+      
+      // Control de memoria
+      loaded_images: Vec<PathBuf>,              // Rutas de imágenes completamente cargadas
+      max_cached_images: usize,                 // Límite de imágenes en memoria
+  }
+  ```
+  (RF-31, RF-34, RF-35, RF-49, RF-51)
+  Hecho cuando: struct `Viewer` tiene los campos y compila.
+
 - [x] T9. Navegación siguiente/anterior con detención en extremos en
   `src/app/viewer.rs`.
   (RF-31 a RF-33, RF-36)
@@ -83,8 +134,42 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 - [x] T10. Precarga en segundo plano de preview y miniatura de vecinas
   (siguiente y anterior) en `src/app/viewer.rs` y
   `src/app/background_loader.rs`.
+  - `begin_load_neighbor`: carga solo preview escalada (sin imagen completa),
+    usa caché si existe, fallback a miniatura transitoria de Windows o
+    decodificación escalada. Envía `LoadMessage::Scaled`.
+  - `begin_load_gallery_thumb`: carga miniatura 64x64 (actual) o 40x40
+    (vecinas), usa caché si existe, fallback a decodificación escalada.
+    Envía `LoadMessage::GalleryThumb`.
+  - Conectado en `Viewer::run`: al cargar imagen actual, lanza precargas
+    de vecinas y galería.
   (RF-34, RF-35)
   Hecho cuando: test de precarga de vecinas y primer pintado desde caché en verde.
+
+- [ ] T10b. **PLAN**: Precarga de imagen completa de vecinas (siguiente/anterior)
+  en `src/app/viewer.rs`: tras `begin_load_neighbor`, lanzar `begin_load`
+  para la imagen completa de vecinas inmediatas y almacenar en
+  `loaded_images` para control de memoria.
+  (RF-34)
+  Hecho cuando: test de carga completa de vecinas en verde.
+
+- [ ] T10c. **PLAN**: Precarga de 5 previews anteriores y siguientes en orden
+  desde el actual (`load_surrounding_previews`) en `src/app/viewer.rs`.
+  (RF-34 extensión)
+  Hecho cuando: test de 5 previews vecinas en verde.
+
+- [ ] T10d. **PLAN**: Control de memoria (`manage_memory`) en
+  `src/app/viewer.rs`: mantener solo imagen actual + vecinas inmediatas +
+  N otras; liberar decodificaciones completas antiguas manteniendo
+  preview/thumbnail en caché.
+  (RF-27, RF-28)
+  Hecho cuando: test de control de memoria en verde.
+
+- [ ] T10e. **PLAN**: Manejo de navegación en `Viewer::run`: al recibir
+  `navigate_receiver` (next/previous/gallery click), actualizar
+  `current_index`, mostrar preview cacheada si existe (`previews`),
+  sino cargar normal; lanzar nuevas precargas para nuevas vecinas.
+  (RF-32, RF-33, RF-35, RF-36)
+  Hecho cuando: test de navegación completa en verde.
 
 ## Fase 5: Metadatos de carpeta (.picasa.ini, 1mage.xml, desktop.ini)
 
@@ -94,8 +179,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-37, RF-41, RF-42)
   Hecho cuando: test de lectura de `.picasa.ini` y `desktop.ini` en verde.
 
-- [ ] T12. Lectura y escritura de `1mage.xml` por carpeta: precedencia sobre
-  `.picasa.ini`; guardado de cambios de usuario sin modificar el original.
+- [ ] T11b. **PLAN**: Lectura de `1mage.xml` por carpeta en `src/files.rs`:
+  precedencia sobre `.picasa.ini`; guardado de cambios de usuario sin
+  modificar el original. Formato XML con ajustes por imagen (rotación,
+  recorte, color, valoración, leyenda). Si corrupto, ignorar y continuar
+  (RF-41).
   (RF-38 a RF-41)
   Hecho cuando: test de `1mage.xml`, precedencia sobre `.picasa.ini`, y
   guardado de edición en verde.
@@ -113,6 +201,13 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   Hecho cuando: test de lectura de `folder_id`, persistencia, y no
   reasignación en verde.
 
+- [ ] T14b. **PLAN**: Optimización de carpeta para imágenes (RF-44, RF-45):
+  si >50% archivos son imágenes compatibles y `FolderType` no es de
+  imágenes, ofrecer opción; al aceptar, escribir `FolderType` en
+  `desktop.ini` conservando resto. Si falla escritura, aviso en log.
+  (RF-44, RF-45)
+  Hecho cuando: test de optimización de carpeta en verde.
+
 ## Fase 6: Galería, zoom y fondo
 
 - [x] T15. Galería de miniaturas (64×64) en el orden de navegación;
@@ -127,6 +222,13 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   64×64 con borde, vecinas 40×40, todas las que caben). Clic en miniatura
   → navegación implementado (navigate_callback conectado en Viewer::run,
   gallery_current actualizado en WM_LBUTTONUP, renderer re-renderizado).
+
+- [ ] T15b. **PLAN**: Integración completa de galería en `Viewer::run`:
+  - Al recibir `LoadMessage::GalleryThumb`, almacenar en `thumbnails`.
+  - Renderizado ya implementado en `Direct2DRenderer::draw_gallery_strip`.
+  - Clic en miniatura ya navega via `navigate_callback`.
+  (RF-49, RF-50, RF-51)
+  Hecho cuando: test de galería completa en verde.
 
 - [x] T16. Zoom: aumento por pasos hasta 100 %, reducción hasta ajustar a
   ventana, restablecimiento a 100 %, desplazamiento al 100 %.
@@ -155,11 +257,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-56)
   Hecho cuando: test de `--help` con y sin imagen en verde.
   Implementado: `HelpCommand` enum con variantes para cada opción
-  (Config, Lang, Log, Storage, Backend, ForceSoftware, Background,
-  Verbose, None). `--help <opcion>` muestra ayuda detallada de esa
-  opción; `--help` solo muestra la ayuda completa. Termina sin abrir
-  ventana ni msgbox (RF-56). Claves `usage.help_*` añadidas a en.json
-  y es.json.
+  (Config, Lang, Log, Backend, Background, None). `--help <opcion>`
+  muestra ayuda detallada de esa opción; `--help` solo muestra la ayuda
+  completa. Termina sin abrir ventana ni msgbox (RF-56). Claves
+  `usage.help_*` añadidas a en.json y es.json. Eliminadas variantes
+  `Storage` y `ForceSoftware` (opciones eliminadas).
 
 - [ ] T19. Validación final: checklist RF a RF (1–58) con su test o
   comprobación manual registrada; `cargo test` + clippy + fmt en verde;
