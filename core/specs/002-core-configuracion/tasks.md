@@ -101,7 +101,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-29, RF-30, RF-31, RF-36)
   Hecho cuando: tests de `folder_listing_*` en verde.
 
-- [ ] T8c. **PLAN**: Extender `Viewer` en `src/app/viewer.rs` con estado de
+- [x] T8c. **PLAN**: Extender `Viewer` en `src/app/viewer.rs` con estado de
   navegación y caché según `implementacion-plan.md`:
   ```rust
   pub struct Viewer {

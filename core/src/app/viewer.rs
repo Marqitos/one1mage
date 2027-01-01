@@ -6,15 +6,30 @@ use crate::app::background_loader::BackgroundImageLoader;
 use crate::display::{Display, DisplayHandle};
 use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
+use image::RgbaImage;
 use log::error;
+use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+#[allow(dead_code)]
 pub struct Viewer {
     config: AppConfig,
     path: PathBuf,
     program: OsString,
+
+    // Estado de navegación (RF-30 a RF-36)
+    folder_listing: Option<FolderListing>, // Lista ordenada de la carpeta actual
+    current_index: Option<usize>,          // Índice de la imagen actual en el listado
+
+    // Precargas RF-34: previews de vecinas
+    previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
+    thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
+
+    // Control de memoria
+    loaded_images: Vec<PathBuf>, // Rutas de imágenes completamente cargadas
+    max_cached_images: usize,    // Límite de imágenes en memoria
 }
 
 impl Viewer {
@@ -23,6 +38,18 @@ impl Viewer {
             config,
             path,
             program,
+
+            // Estado de navegación (RF-30 a RF-36)
+            folder_listing: None,
+            current_index: None,
+
+            // Precargas RF-34: previews de vecinas
+            previews: HashMap::new(),
+            thumbnails: HashMap::new(),
+
+            // Control de memoria
+            loaded_images: Vec::new(),
+            max_cached_images: 3, // Mantener: actual + vecinas inmediatas + 1 otra
         }
     }
 }
