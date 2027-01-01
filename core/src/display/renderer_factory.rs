@@ -25,11 +25,6 @@ impl DisplayRendererFactory {
     ) -> Result<Box<dyn Renderer>> {
         let start = Instant::now();
 
-        if config.force_software {
-            info!("Backend: forzando renderizado por software (GDI)");
-            return Ok(Box::new(GdiRenderer::new(hwnd, width, height, dpi, image)?));
-        }
-
         // Try Direct2D with Composition first
         if matches!(
             config.preferred_backend,
@@ -80,11 +75,7 @@ impl DisplayRendererFactory {
 
     /// Detect which backend would be used based on configuration
     pub fn detect_backend(config: &DisplayConfig) -> DisplayBackend {
-        if config.force_software {
-            DisplayBackend::Gdi
-        } else {
-            DisplayBackend::Direct2DComposition
-        }
+        config.preferred_backend
     }
 }
 
@@ -96,7 +87,7 @@ mod tests {
     #[test]
     fn force_software_creates_a_gdi_renderer() {
         let config = DisplayConfig {
-            force_software: true,
+            preferred_backend: DisplayBackend::Gdi,
             ..DisplayConfig::default()
         };
 
@@ -119,7 +110,7 @@ mod tests {
     #[test]
     fn force_software_rejects_an_invalid_hwnd() {
         let config = DisplayConfig {
-            force_software: true,
+            preferred_backend: DisplayBackend::Gdi,
             ..DisplayConfig::default()
         };
 

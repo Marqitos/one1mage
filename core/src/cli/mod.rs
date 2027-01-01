@@ -29,7 +29,6 @@ pub enum HelpCommand {
     Config,
     Lang,
     Log,
-    Storage,
     Backend,
     Background,
 }
@@ -41,9 +40,7 @@ pub struct CliArgs {
     pub config: Option<PathBuf>,
     pub lang: Option<String>,
     pub log: Option<String>,
-    pub storage: Option<PathBuf>,
     pub backend: Option<String>,
-    pub force_software: bool,
     pub background: Option<String>,
     pub help: Option<HelpCommand>,
     pub image: Option<OsString>,
@@ -185,17 +182,13 @@ where
                         "config" => Some(HelpCommand::Config),
                         "lang" => Some(HelpCommand::Lang),
                         "log" | "verbose" => Some(HelpCommand::Log),
-                        "storage" => Some(HelpCommand::Storage),
-                        "backend" | "force-software" => Some(HelpCommand::Backend),
+                        "backend" => Some(HelpCommand::Backend),
                         "background" => Some(HelpCommand::Background),
                         _ => Some(HelpCommand::None),
                     }
                 } else {
                     Some(HelpCommand::None)
                 };
-            }
-            Long("force-software") => {
-                result.force_software = true;
             }
             Long("verbose") => {
                 // --verbose es equivalente a --log=debug (RF-6)
@@ -223,14 +216,10 @@ where
             }
             Long("config") => {
                 if let Ok(val) = parser.value() {
-                    // Acepta una ruta de archivo o una palabra clave:
+                    // Acepta una ruta de archivo, una carpeta donde buscar
+                    // config.json, o una palabra clave:
                     // localappdata, appdata, programdata (RF-1, RF-2)
                     result.config = Some(PathBuf::from(val));
-                }
-            }
-            Long("storage") => {
-                if let Ok(val) = parser.value() {
-                    result.storage = Some(PathBuf::from(val));
                 }
             }
             Long(_) | Short(_) => {
@@ -246,7 +235,7 @@ where
 
 /// Convierte `CliArgs` (valores crudos de línea de comandos) a
 /// `CliConfigValues` (tipados con enums), aplicando la normalización de
-/// `--verbose` y las palabras clave de `--config`.
+/// `--verbose`.
 fn cli_args_to_config_values(cli: &CliArgs) -> CliConfigValues {
     let log = cli.log.as_deref().and_then(|s| s.parse::<LogLevel>().ok());
     let backend = cli
@@ -261,9 +250,7 @@ fn cli_args_to_config_values(cli: &CliArgs) -> CliConfigValues {
     CliConfigValues {
         lang: cli.lang.clone(),
         log,
-        storage: cli.storage.clone(),
         backend,
-        force_software: Some(cli.force_software),
         background,
     }
 }
@@ -271,13 +258,45 @@ fn cli_args_to_config_values(cli: &CliArgs) -> CliConfigValues {
 /// Resuelve la ruta del archivo `config.json` según RF-1:
 /// %LOCALAPPDATA%\One1mage\, %APPDATA%\One1mage\, %PROGRAMDATA%\One1mage\,
 /// y la carpeta del ejecutable.
-fn resolve_config_file(cli: &CliArgs, program_dir: &Path) -> Option<ConfigFile> {
-    let config_path = cli
-        .config
-        .as_deref()
-        .map(PathBuf::from)
-        .or_else(|| find_config_file(program_dir));
-    config_path.and_then(|p| ConfigFile::load(&p))
+///
+/// `--config` acepta:
+/// - una ruta directa al archivo `config.json`;
+/// - una carpeta donde buscar `config.json` (si no existe, se intenta crear);
+/// - una palabra clave: `localappdata`, `appdata`, `programdata`.
+///
+/// Devuelve la ruta resuelta y, si se especificó una carpeta que no existía
+/// y se creó, también se devuelve para usarla como storage.
+fn resolve_config_file(cli: &CliArgs, program_dir: &Path) -> (Option<ConfigFile>, Option<PathBuf>) {
+    let mut config_storage_dir: Option<PathBuf> = None;
+
+    let config_path = cli.config.as_deref().map(|p| {
+        if p.is_dir() {
+            config_storage_dir = Some(p.to_path_buf());
+            p.join("config.json")
+        } else if p.exists() {
+            config_storage_dir = Some(p.parent().unwrap_or_else(|| Path::new("")).to_path_buf());
+            p.to_path_buf()
+        } else {
+            // Ruta especificada que no existe: intentar crear como carpeta
+            if std::fs::create_dir_all(p).is_ok() {
+                config_storage_dir = Some(p.to_path_buf());
+            }
+            p.to_path_buf()
+        }
+    });
+
+    let config_path = config_path.or_else(|| find_config_file(program_dir));
+    let config_file = config_path.as_ref().and_then(|p| ConfigFile::load(p));
+
+    // Si no se especificó --config pero se encontró config.json por búsqueda,
+    // el storage es la carpeta donde está config.json.
+    if config_storage_dir.is_none()
+        && let Some(ref p) = config_path
+    {
+        config_storage_dir = Some(p.parent().unwrap_or_else(|| Path::new("")).to_path_buf());
+    }
+
+    (config_file, config_storage_dir)
 }
 
 fn parse_outcome<I>(args: &mut I, origin: LaunchOrigin) -> (OsString, CliArgs, CliOutcome)
@@ -323,10 +342,6 @@ where
                 let detail = rm.text("usage.help_log");
                 format!("{header}\n\n{options}\n\n{detail}")
             }
-            HelpCommand::Storage => {
-                let detail = rm.text("usage.help_storage");
-                format!("{header}\n\n{options}\n\n{detail}")
-            }
             HelpCommand::Backend => {
                 let detail = rm.text("usage.help_backend");
                 format!("{header}\n\n{options}\n\n{detail}")
@@ -365,9 +380,15 @@ where
                 .and_then(|p| p.parent().map(|p| p.to_path_buf()))
                 .unwrap_or_default()
         });
-    let config_file = resolve_config_file(&cli_args, &program_dir);
+    let (config_file, config_storage_dir) = resolve_config_file(&cli_args, &program_dir);
+
     let cli_values = cli_args_to_config_values(&cli_args);
-    let config = apply_precedence(&cli_values, config_file.as_ref(), None);
+    let config = apply_precedence(
+        &cli_values,
+        config_file.as_ref(),
+        None,
+        config_storage_dir.as_deref(),
+    );
 
     match outcome {
         CliOutcome::Viewer(path) => Box::new(Viewer::new(program, config, path)),
@@ -413,9 +434,7 @@ mod tests {
         assert_eq!(args.config, None);
         assert_eq!(args.lang, None);
         assert_eq!(args.log, None);
-        assert_eq!(args.storage, None);
         assert_eq!(args.backend, None);
-        assert!(!args.force_software);
         assert_eq!(args.background, None);
         assert!(args.help.is_none());
         assert_eq!(args.image, None);
@@ -439,23 +458,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_args_storage_option() {
-        let args = args_for(&["--storage", r"C:\One1mageData"]);
-        assert_eq!(args.storage, Some(PathBuf::from(r"C:\One1mageData")));
-    }
-
-    #[test]
     fn parse_args_backend_option() {
         for backend in ["gdi", "d2d", "composition"] {
             let args = args_for(&["--backend", backend]);
             assert_eq!(args.backend, Some(backend.to_string()));
         }
-    }
-
-    #[test]
-    fn parse_args_force_software_option() {
-        let args = args_for(&["--force-software"]);
-        assert!(args.force_software);
     }
 
     #[test]
@@ -509,12 +516,6 @@ mod tests {
     fn parse_args_config_colon_form() {
         let args = args_for(&["--config:C:\\config.json"]);
         assert_eq!(args.config, Some(PathBuf::from(r"C:\config.json")));
-    }
-
-    #[test]
-    fn parse_args_storage_colon_form() {
-        let args = args_for(&["--storage:C:\\One1mageData"]);
-        assert_eq!(args.storage, Some(PathBuf::from(r"C:\One1mageData")));
     }
 
     #[test]

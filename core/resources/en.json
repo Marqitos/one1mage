@@ -1,11 +1,17 @@
 {
   "display_name": "English",
   "error.no_app_data": "User configuration folder not found (LOCALAPPDATA)",
-  "usage.no_image": "You must specify the path of an image.\n\nusage: {program} <path-to-image>",
-  "error.path_not_found": "The path does not exist:\n{path}",
-  "error.not_a_file": "The path does not point to a file:\n{path}",
-  "usage.header": "usage: {program} [options] <path-to-image>",
   "error.no_render_backend": "The image cannot be displayed: no rendering backend is available.",
-  "usage.options": "Options:\n  --config:<path>    configuration file (path or localappdata|appdata|programdata)\n  --lang <es|en>      user interface language\n  --log <level>       log level (off|error|warn|info|debug|trace)\n  --verbose           same as --log=debug\n  --storage:<path>    storage folder (data and cache)\n  --backend <gdi|d2d|composition>  preferred rendering backend\n  --force-software    render by software (GDI) even if another backend is indicated\n  --background <black|checkered>  background behind the image\n  --help              show this help and exit\n\nThe first positional argument is the path of the image to open.",
-  "app.title": "One1mage"
+  "error.not_a_file": "The path does not point to a file:\n{path}",
+  "error.path_not_found": "The path does not exist:\n{path}",
+  "usage.header": "usage: {program} [options] <path-to-image>",
+  "usage.no_image": "You must specify the path of an image.\n\nusage: {program} <path-to-image>",
+  "usage.options": "Options:\n  --config=<path>    Configuration and storage folder (path or localappdata|appdata|programdata)\n  --lang <es|en>      User interface language\n  --log <level>       Console log level (off|error|warn|info|debug|trace)\n  --verbose           Equivalent to --log=debug\n  --backend <gdi|d2d|composition>  Preferred rendering backend\n  --background <black|checkered>  Window background\n  -h | --help         Show this help or option details\n\nThe first positional argument is the path of the image to open.",
+  "usage.help_lang": "Option --lang:<lang-code>\n  User interface language\n\nPossible values:",
+  "usage.help_lang_description": " - {code}      {language}",
+  "usage.help_config": "Option --config=<path>\n  Configuration file (path or localappdata|appdata|programdata)\n\nIf omitted, config.json is searched in %LOCALAPPDATA%\\One1mage\\, %APPDATA%\\One1mage\\, %PROGRAMDATA%\\One1mage\\ and the executable folder.",
+  "usage.help_log": "Option --log=<level>\n  Log level: off, error, warn, info, debug, trace\n\nDefault value: warn.\n\nOption --verbose\n  Equivalent to --log=debug.",
+  "usage.help_storage": "Opción --storage:<ruta>\n  Carpeta de almacenamiento (datos y caché).\n\nValor por defecto: %LOCALAPPDATA%\\One1mage\\.",
+  "usage.help_backend": "Option --backend <gdi|d2d|composition>\n  Preferred rendering backend.\n\nDefault value: d2d.",
+  "usage.help_background": "Option --background <black|checkered>\n  Background behind the image: black or checkered pattern.\n\nDefault value: black."
 }

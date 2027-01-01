@@ -142,8 +142,6 @@ pub struct AppConfig {
     storage_path: ConfigPath,
     /// Preferred rendering backend
     backend: Backend,
-    /// Force software rendering (GDI) even if another backend is preferred
-    force_software: bool,
     /// Window background style
     background: Background,
 }
@@ -164,7 +162,6 @@ impl AppConfig {
             log_level,
             storage_path: ConfigPath::default(),
             backend: Backend::D2d,
-            force_software: false,
             background: Background::Black,
         }
     }
@@ -182,7 +179,6 @@ impl AppConfig {
             log_level,
             storage_path: ConfigPath::new(custom_path),
             backend: Backend::D2d,
-            force_software: false,
             background: Background::Black,
         }
     }
@@ -226,11 +222,6 @@ impl AppConfig {
     /// Get the preferred rendering backend
     pub fn backend(&self) -> Backend {
         self.backend
-    }
-
-    /// Check if software rendering is forced
-    pub fn force_software(&self) -> bool {
-        self.force_software
     }
 
     /// Get the window background style
@@ -282,7 +273,6 @@ pub struct ConfigFile {
     pub log_level: Option<LogLevel>,
     pub storage_path: Option<PathBuf>,
     pub backend: Option<Backend>,
-    pub force_software: Option<bool>,
     pub background: Option<Background>,
 }
 
@@ -319,9 +309,7 @@ pub fn find_config_file(program_dir: &Path) -> Option<PathBuf> {
 pub struct CliConfigValues {
     pub lang: Option<String>,
     pub log: Option<LogLevel>,
-    pub storage: Option<PathBuf>,
     pub backend: Option<Backend>,
-    pub force_software: Option<bool>,
     pub background: Option<Background>,
 }
 
@@ -333,6 +321,8 @@ pub struct CliConfigValues {
 /// `None` si no se especificaron).
 /// `config_file` es el contenido de `config.json` (si se encontró).
 /// `system_lang` es el idioma del sistema (puede ser `None`).
+/// `config_storage_dir` es la carpeta donde se encontró o se creó config.json
+/// (se usa como storage path si no hay `--storage` explícito).
 /// Devuelve un `AppConfig` con los valores resueltos.
 ///
 /// Los valores inválidos se ignoran con un aviso en el registro (RF-12, RF-13).
@@ -340,6 +330,7 @@ pub fn apply_precedence(
     cli: &CliConfigValues,
     config_file: Option<&ConfigFile>,
     system_lang: Option<&str>,
+    config_storage_dir: Option<&Path>,
 ) -> AppConfig {
     AppConfig {
         lang: cli
@@ -354,20 +345,18 @@ pub fn apply_precedence(
             .or(config_file.and_then(|f| f.log_level))
             .map(|ll| ll.0)
             .unwrap_or(log::LevelFilter::Warn),
-        storage_path: cli
-            .storage
-            .as_deref()
-            .or_else(|| config_file.and_then(|f| f.storage_path.as_deref()))
+        storage_path: config_storage_dir
             .map(|p| ConfigPath::new(p.to_path_buf()))
+            .or_else(|| {
+                config_file
+                    .and_then(|f| f.storage_path.as_deref())
+                    .map(|p| ConfigPath::new(p.to_path_buf()))
+            })
             .unwrap_or_default(),
         backend: cli
             .backend
             .or(config_file.and_then(|f| f.backend))
             .unwrap_or(Backend::D2d),
-        force_software: cli
-            .force_software
-            .or(config_file.and_then(|f| f.force_software))
-            .unwrap_or(false),
         background: cli
             .background
             .or(config_file.and_then(|f| f.background))
@@ -418,7 +407,6 @@ mod tests {
         assert_eq!(config.lang(), "es");
         assert_eq!(config.log_level(), &LevelFilter::Debug);
         assert_eq!(config.backend(), Backend::D2d);
-        assert!(!config.force_software());
         assert_eq!(config.background(), Background::Black);
     }
 
@@ -454,7 +442,6 @@ mod tests {
         assert_eq!(config.lang(), "en");
         assert_eq!(config.log_level(), &LevelFilter::Info);
         assert_eq!(config.backend(), Backend::D2d);
-        assert!(!config.force_software());
         assert_eq!(config.background(), Background::Black);
     }
 
@@ -471,7 +458,6 @@ mod tests {
                 "log_level": "trace",
                 "storage_path": "C:\\CustomStorage",
                 "backend": "gdi",
-                "force_software": true,
                 "background": "checkered"
             }"#,
         )
@@ -485,7 +471,6 @@ mod tests {
             Some(Path::new(r"C:\CustomStorage"))
         );
         assert_eq!(file.backend, Some(Backend::Gdi));
-        assert_eq!(file.force_software, Some(true));
         assert_eq!(file.background, Some(Background::Checkered));
     }
 
@@ -514,7 +499,6 @@ mod tests {
         assert_eq!(file.log_level, None);
         assert_eq!(file.storage_path, None);
         assert_eq!(file.backend, None);
-        assert_eq!(file.force_software, None);
         assert_eq!(file.background, None);
     }
 
@@ -528,8 +512,7 @@ mod tests {
                 "lang": "fr",
                 "log_level": "nivel-invalido",
                 "backend": "invalido",
-                "background": "sepia",
-                "force_software": true
+                "background": "sepia"
             }"#,
         )
         .unwrap();
@@ -556,22 +539,15 @@ mod tests {
         let cli = CliConfigValues {
             lang: Some("en".to_string()),
             log: Some(LogLevel(LevelFilter::Debug)),
-            storage: Some(PathBuf::from(r"C:\CLIStorage")),
             backend: Some(Backend::Composition),
-            force_software: Some(true),
             background: Some(Background::Checkered),
         };
 
-        let config = apply_precedence(&cli, Some(&file), Some("es"));
+        let config = apply_precedence(&cli, Some(&file), Some("es"), None);
 
         assert_eq!(config.lang(), "en"); // CLI gana
         assert_eq!(config.log_level(), &LevelFilter::Debug); // CLI gana
-        assert_eq!(
-            config.storage_path().custom(),
-            Some(Path::new(r"C:\CLIStorage"))
-        );
         assert_eq!(config.backend(), Backend::Composition); // CLI gana
-        assert!(config.force_software()); // CLI gana
         assert_eq!(config.background(), Background::Checkered); // CLI gana
     }
 
@@ -581,18 +557,17 @@ mod tests {
         let config_path = temp_dir.path().join("config.json");
         std::fs::write(
             &config_path,
-            r#"{"lang": "en", "log_level": "trace", "backend": "gdi", "force_software": true, "background": "checkered"}"#,
+            r#"{"lang": "en", "log_level": "trace", "backend": "gdi", "background": "checkered"}"#,
         )
         .unwrap();
         let file = ConfigFile::load(&config_path).unwrap();
 
         let cli = CliConfigValues::default();
-        let config = apply_precedence(&cli, Some(&file), Some("es"));
+        let config = apply_precedence(&cli, Some(&file), Some("es"), None);
 
         assert_eq!(config.lang(), "en"); // archivo
         assert_eq!(config.log_level(), &LevelFilter::Trace); // archivo
         assert_eq!(config.backend(), Backend::Gdi); // archivo
-        assert!(config.force_software()); // archivo
         assert_eq!(config.background(), Background::Checkered); // archivo
     }
 
@@ -600,11 +575,11 @@ mod tests {
     fn apply_precedence_lang_falls_back_to_system_then_spanish() {
         // Sin CLI ni archivo, usa idioma del sistema
         let cli = CliConfigValues::default();
-        let config = apply_precedence(&cli, None, Some("es"));
+        let config = apply_precedence(&cli, None, Some("es"), None);
         assert_eq!(config.lang(), "es");
 
         // Sin CLI, archivo ni sistema, usa español (constitución)
-        let config = apply_precedence(&cli, None, None);
+        let config = apply_precedence(&cli, None, None, None);
         assert_eq!(config.lang(), "es");
 
         // CLI gana sobre sistema
@@ -612,7 +587,7 @@ mod tests {
             lang: Some("en".to_string()),
             ..Default::default()
         };
-        let config = apply_precedence(&cli, None, Some("es"));
+        let config = apply_precedence(&cli, None, Some("es"), None);
         assert_eq!(config.lang(), "en");
     }
 
@@ -630,7 +605,7 @@ mod tests {
         assert!(ConfigFile::load(&config_path).is_none());
 
         let cli = CliConfigValues::default();
-        let config = apply_precedence(&cli, None, None);
+        let config = apply_precedence(&cli, None, None, None);
 
         assert_eq!(config.log_level(), &LevelFilter::Warn); // defecto
         assert_eq!(config.backend(), Backend::D2d); // defecto

@@ -1,11 +1,17 @@
 {
   "display_name": "Español",
   "error.no_app_data": "No se encontró la carpeta de configuración del usuario (LOCALAPPDATA)",
-  "usage.no_image": "Debe indicar la ruta de una imagen.\n\nuso: {program} <ruta-de-imagen>",
-  "error.path_not_found": "La ruta no existe:\n{path}",
-  "error.not_a_file": "La ruta no apunta a un archivo:\n{path}",
-  "usage.header": "uso: {program} [opciones] <ruta-de-imagen>",
   "error.no_render_backend": "No se puede mostrar la imagen: ningún backend de renderizado está disponible.",
-  "usage.options": "Opciones:\n  --config:<ruta>    archivo de configuración (ruta o localappdata|appdata|programdata)\n  --lang <es|en>      idioma de los mensajes al usuario\n  --log <nivel>       nivel de registro (off|error|warn|info|debug|trace)\n  --verbose           equivalente a --log=debug\n  --storage:<ruta>    carpeta de almacenamiento (datos y caché)\n  --backend <gdi|d2d|composition>  backend de renderizado preferido\n  --force-software    renderizar por software (GDI) aunque se indique otro backend\n  --background <black|checkered>  fondo tras la imagen\n  --help              mostrar esta ayuda y terminar\n\nEl primer argumento posicional es la ruta de la imagen a abrir.",
-  "app.title": "One1mage"
+  "error.not_a_file": "La ruta no apunta a un archivo:\n{path}",
+  "error.path_not_found": "La ruta no existe:\n{path}",
+  "usage.header": "uso: {program} [opciones] <ruta-de-imagen>",
+  "usage.no_image": "Debe indicar la ruta de una imagen.\n\nuso: {program} <ruta-de-imagen>",
+  "usage.options": "Opciones:\n  --config=<ruta>     Carpeta de configuración y almacenamiento (ruta o localappdata|appdata|programdata)\n  --lang <es|en>      Idioma de la interfaz\n  --log <nivel>       Nivel de registro por consola (off|error|warn|info|debug|trace)\n  --verbose           Equivalente a --log=debug\n  --storage:<ruta>    carpeta de almacenamiento (datos y caché)\n  --backend <gdi|d2d|composition>  Backend de renderizado preferido\n  --background <black|checkered>  Fondo de la ventana\n  -h | --help         Mostrar esta ayuda o el detalle de una opción\n\nEl primer argumento posicional es la ruta de la imagen a abrir.",
+  "usage.help_lang": "Opción --lang=<lang-code>\n  Idioma de los mensajes al usuario\n\nPosibles valores:",
+  "usage.help_lang_description": " - {code}      {language}",
+  "usage.help_config": "Opción --config=<ruta>\n  Archivo de configuración (ruta o localappdata|appdata|programdata)\n\nSi se omite, se busca config.json en %LOCALAPPDATA%\\One1mage\\, %APPDATA%\\One1mage\\, %PROGRAMDATA%\\One1mage\\ y la carpeta del ejecutable.",
+  "usage.help_log": "Opción --log=<nivel>\n  Nivel de registro: off, error, warn, info, debug, trace\n\nValor por defecto: warn.\n\nOpción --verbose\n  Equivalente a --log=debug.",
+  "usage.help_storage": "Opción --storage=<ruta>\n  Carpeta de almacenamiento (datos y caché).\n\nValor por defecto: %LOCALAPPDATA%\\One1mage\\.",
+  "usage.help_backend": "Opción --backend <gdi|d2d|composition>\n  Backend de renderizado preferido.\n\nValor por defecto: d2d.",
+  "usage.help_background": "Opción --background <black|checkered>\n  Fondo tras la imagen: negro o patrón de cuadros.\n\nValor por defecto: black."
 }

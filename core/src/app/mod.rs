@@ -54,12 +54,11 @@ impl AppService {
     /// Return a new AppService
     pub fn new(config: &AppConfig) -> AppService {
         info!(
-            "Configuración aplicada: idioma={}, backend={}, log_level={}, storage_path={:?}, force_software={}, background={}",
+            "Configuración aplicada: idioma={}, backend={}, log_level={}, storage_path={:?}, background={}",
             config.lang(),
             config.backend(),
             config.log_level(),
             config.storage_dir(),
-            config.force_software(),
             config.background(),
         );
 

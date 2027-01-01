@@ -43,8 +43,6 @@ pub struct DisplayConfig {
     pub preferred_backend: DisplayBackend,
     /// Window configuration
     pub window: WindowConfig,
-    /// Force software rendering (disable DirectX)
-    pub force_software: bool,
 }
 
 impl Default for DisplayConfig {
@@ -52,7 +50,6 @@ impl Default for DisplayConfig {
         Self {
             preferred_backend: DisplayBackend::Direct2DComposition,
             window: WindowConfig::default(),
-            force_software: false,
         }
     }
 }
@@ -563,7 +560,6 @@ mod tests {
             config.preferred_backend,
             DisplayBackend::Direct2DComposition
         );
-        assert!(!config.force_software);
     }
 
     #[test]
