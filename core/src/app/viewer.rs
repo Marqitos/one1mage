@@ -196,6 +196,42 @@ impl AppRunner for Viewer {
             }
         }
 
+        // T10c: Precarga de previews en orden de navegación desde la imagen actual
+        // hacia afuera: prev, next, prev-1, next-1, prev-2, next-2...
+        // hasta precargar toda la carpeta o máximo 100 previews.
+        if let Some(listing) = self.folder_listing.borrow().as_ref() {
+            let files: Vec<_> = listing.files().cloned().collect();
+            let total = files.len();
+            let current = current_index.unwrap_or(0);
+
+            // Generar índices en orden de navegación: prev, next, prev-1, next-1, ...
+            let mut indices = Vec::new();
+            let mut offset = 1;
+            while indices.len() < 100 && (current >= offset || current + offset < total) {
+                // Anterior (prev)
+                if current >= offset {
+                    indices.push(current - offset);
+                }
+                // Siguiente (next)
+                if current + offset < total {
+                    indices.push(current + offset);
+                }
+                offset += 1;
+            }
+
+            // Precargar previews en ese orden
+            for idx in indices {
+                let file = &files[idx];
+                background_loader.begin_load_neighbor(
+                    file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+            }
+        }
+
         // Set navigation callback: when a gallery thumbnail is clicked,
         // load that image in the background (gallery_current is updated
         // by the window procedure in WM_LBUTTONUP).

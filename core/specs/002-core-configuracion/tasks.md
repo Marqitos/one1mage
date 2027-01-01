@@ -154,10 +154,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34)
   Hecho cuando: test de carga completa de vecinas en verde.
 
-- [ ] T10c. **PLAN**: Precarga previews en orden desde el actual
-  (`load_previews`) en `src/app/viewer.rs`.
+- [x] T10c. **PLAN**: Precarga de previews en orden de navegación desde la
+  imagen actual hacia afuera: prev, next, prev-1, next-1, prev-2, next-2...
+  hasta precargar toda la carpeta o máximo 100 previews.
   (RF-34 extensión)
-  Hecho cuando: test de previews en verde.
+  Hecho cuando: test de precarga en orden de navegación en verde.
 
 - [ ] T10d. **PLAN**: Control de memoria (`manage_memory`) en
   `src/app/viewer.rs`: mantener solo imagen actual + vecinas inmediatas +
