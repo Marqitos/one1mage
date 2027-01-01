@@ -7,12 +7,197 @@ use crate::display::{Display, DisplayHandle};
 use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
 use image::RgbaImage;
-use log::error;
+use log::{error, info};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+/// Presupuesto de memoria para caché de imágenes (CPU y GPU)
+#[derive(Debug, Clone)]
+struct MemoryBudget {
+    // CPU: previews + thumbnails en Viewer
+    cpu_limit_bytes: u64,      // Límite total CPU (15% RAM disponible)
+    max_cpu_previews: usize,   // Hard cap previews
+    max_cpu_thumbnails: usize, // Hard cap thumbnails
+
+    // GPU: imágenes completas en Renderer
+    gpu_limit_bytes: u64,  // Límite total GPU (50% VRAM dedicada)
+    max_gpu_images: usize, // Hard cap imágenes completas
+
+    // Umbrales suaves (porcentaje del límite para empezar a evictar)
+    cpu_soft_threshold_pct: u8, // ej. 80%
+    gpu_soft_threshold_pct: u8, // ej. 80%
+}
+
+impl MemoryBudget {
+    /// Calcula el presupuesto de memoria dinámicamente al arrancar
+    fn calculate() -> Self {
+        // RAM del sistema
+        let mut mem_status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        let (_total_ram, available_ram) = unsafe {
+            match GlobalMemoryStatusEx(&mut mem_status) {
+                Ok(_) => (mem_status.ullTotalPhys, mem_status.ullAvailPhys),
+                Err(_) => {
+                    // Fallback conservador
+                    (8 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024)
+                }
+            }
+        };
+
+        // VRAM - estimación conservadora (requiere D3D11 device para valor real)
+        // Usamos 512 MB como fallback típico para gráficos integrados
+        let vram = 512 * 1024 * 1024;
+
+        Self {
+            cpu_limit_bytes: (available_ram as f64 * 0.15) as u64, // 15% RAM libre
+            gpu_limit_bytes: (vram as f64 * 0.50) as u64,          // 50% VRAM
+            max_cpu_previews: 100,
+            max_cpu_thumbnails: 500,
+            max_gpu_images: 20,
+            cpu_soft_threshold_pct: 80,
+            gpu_soft_threshold_pct: 80,
+        }
+    }
+
+    /// Límite suave CPU en bytes
+    fn cpu_soft_limit(&self) -> u64 {
+        self.cpu_limit_bytes * self.cpu_soft_threshold_pct as u64 / 100
+    }
+
+    /// Límite suave GPU en bytes
+    fn gpu_soft_limit(&self) -> u64 {
+        self.gpu_limit_bytes * self.gpu_soft_threshold_pct as u64 / 100
+    }
+}
+
+/// Tracker de uso de memoria CPU (previews + thumbnails)
+#[allow(dead_code)]
+struct CpuCacheTracker {
+    previews: HashMap<PathBuf, RgbaImage>,
+    thumbnails: HashMap<PathBuf, RgbaImage>,
+    budget: MemoryBudget,
+}
+
+#[allow(dead_code)]
+impl CpuCacheTracker {
+    fn new(budget: MemoryBudget) -> Self {
+        Self {
+            previews: HashMap::new(),
+            thumbnails: HashMap::new(),
+            budget,
+        }
+    }
+
+    fn current_usage(&self) -> u64 {
+        let previews_bytes: u64 = self
+            .previews
+            .values()
+            .map(|img| (img.width() * img.height() * 4) as u64)
+            .sum();
+        let thumbnails_bytes: u64 = self
+            .thumbnails
+            .values()
+            .map(|img| (img.width() * img.height() * 4) as u64)
+            .sum();
+        previews_bytes + thumbnails_bytes
+    }
+
+    fn can_add_preview(&self, width: u32, height: u32) -> bool {
+        let size = (width * height * 4) as u64;
+        self.current_usage() + size < self.budget.cpu_soft_limit()
+            && self.previews.len() < self.budget.max_cpu_previews
+    }
+
+    fn can_add_thumbnail(&self, width: u32, height: u32) -> bool {
+        let size = (width * height * 4) as u64;
+        self.current_usage() + size < self.budget.cpu_soft_limit()
+            && self.thumbnails.len() < self.budget.max_cpu_thumbnails
+    }
+
+    fn insert_preview(&mut self, path: PathBuf, image: RgbaImage) {
+        self.previews.insert(path, image);
+    }
+
+    fn insert_thumbnail(&mut self, path: PathBuf, image: RgbaImage) {
+        self.thumbnails.insert(path, image);
+    }
+
+    fn get_preview(&self, path: &Path) -> Option<&RgbaImage> {
+        self.previews.get(path)
+    }
+
+    fn get_thumbnail(&self, path: &Path) -> Option<&RgbaImage> {
+        self.thumbnails.get(path)
+    }
+
+    fn remove(&mut self, path: &Path) {
+        self.previews.remove(path);
+        self.thumbnails.remove(path);
+    }
+
+    fn preview_count(&self) -> usize {
+        self.previews.len()
+    }
+
+    fn thumbnail_count(&self) -> usize {
+        self.thumbnails.len()
+    }
+}
+
+/// Tracker de uso de memoria GPU (imágenes completas en Renderer)
+#[allow(dead_code)]
+struct GpuCacheTracker {
+    // Almacenamos solo las rutas y tamaños estimados; el Renderer gestiona los bitmaps reales
+    loaded_paths: HashMap<PathBuf, u64>, // path -> tamaño estimado en bytes
+    budget: MemoryBudget,
+}
+
+#[allow(dead_code)]
+impl GpuCacheTracker {
+    fn new(budget: MemoryBudget) -> Self {
+        Self {
+            loaded_paths: HashMap::new(),
+            budget,
+        }
+    }
+
+    fn current_usage(&self) -> u64 {
+        self.loaded_paths.values().sum()
+    }
+
+    fn can_add_image(&self, width: u32, height: u32) -> bool {
+        let size = (width * height * 4) as u64; // estimación RGBA
+        self.current_usage() + size < self.budget.gpu_soft_limit()
+            && self.loaded_paths.len() < self.budget.max_gpu_images
+    }
+
+    #[allow(dead_code)]
+    fn insert_image(&mut self, path: PathBuf, width: u32, height: u32) {
+        let size = (width * height * 4) as u64;
+        self.loaded_paths.insert(path, size);
+    }
+
+    #[allow(dead_code)]
+    fn remove_image(&mut self, path: &Path) {
+        self.loaded_paths.remove(path);
+    }
+
+    #[allow(dead_code)]
+    fn loaded_count(&self) -> usize {
+        self.loaded_paths.len()
+    }
+
+    #[allow(dead_code)]
+    fn get_loaded_paths(&self) -> Vec<PathBuf> {
+        self.loaded_paths.keys().cloned().collect()
+    }
+}
 
 #[allow(dead_code)]
 pub struct Viewer {
@@ -28,13 +213,27 @@ pub struct Viewer {
     previews: RefCell<HashMap<PathBuf, RgbaImage>>, // Previews precargadas
     thumbnails: RefCell<HashMap<PathBuf, RgbaImage>>, // Thumbnails precargados
 
-    // Control de memoria
-    loaded_images: RefCell<Vec<PathBuf>>, // Rutas de imágenes completamente cargadas
-    max_cached_images: usize,             // Límite de imágenes en memoria
+    // Control de memoria (T10d)
+    cpu_tracker: RefCell<CpuCacheTracker>,
+    gpu_tracker: RefCell<GpuCacheTracker>,
+    loaded_images: RefCell<Vec<PathBuf>>, // Rutas de imágenes completamente cargadas (orden LRU por navegación)
+    max_cached_images: usize,             // Límite de imágenes en memoria (legacy, usa trackers)
 }
 
 impl Viewer {
     pub fn new(program: OsString, config: AppConfig, path: PathBuf) -> Self {
+        let budget = MemoryBudget::calculate();
+        info!(
+            "MemoryBudget: CPU={}MB (soft={}MB), GPU={}MB (soft={}MB), max_previews={}, max_thumbs={}, max_gpu={}",
+            budget.cpu_limit_bytes / 1024 / 1024,
+            budget.cpu_soft_limit() / 1024 / 1024,
+            budget.gpu_limit_bytes / 1024 / 1024,
+            budget.gpu_soft_limit() / 1024 / 1024,
+            budget.max_cpu_previews,
+            budget.max_cpu_thumbnails,
+            budget.max_gpu_images,
+        );
+
         Self {
             config,
             path,
@@ -48,9 +247,11 @@ impl Viewer {
             previews: RefCell::new(HashMap::new()),
             thumbnails: RefCell::new(HashMap::new()),
 
-            // Control de memoria
-            loaded_images: RefCell::new(Vec::new()),
-            max_cached_images: 3, // Mantener: actual + vecinas inmediatas + 1 otra
+            // Control de memoria (T10d)
+            cpu_tracker: RefCell::new(CpuCacheTracker::new(budget.clone())),
+            gpu_tracker: RefCell::new(GpuCacheTracker::new(budget)),
+            loaded_images: RefCell::new(Vec::new()), // Rutas de imágenes completamente cargadas (orden LRU por navegación)
+            max_cached_images: 3, // Mantener: actual + vecinas inmediatas + 1 otra (legacy)
         }
     }
 }

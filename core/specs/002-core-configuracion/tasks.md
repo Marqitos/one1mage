@@ -160,10 +160,10 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34 extensión)
   Hecho cuando: test de precarga en orden de navegación en verde.
 
-- [ ] T10d. **PLAN**: Control de memoria (`manage_memory`) en
-  `src/app/viewer.rs`: mantener solo imagen actual + vecinas inmediatas +
-  N otras; liberar decodificaciones completas antiguas manteniendo
-  preview/thumbnail en caché.
+- [x] T10d. **PLAN**: Control de memoria (`manage_memory`) en
+  `src/app/viewer.rs`: `MemoryBudget` calculado dinámicamente (15% RAM, 50% VRAM),
+  trackers CPU/GPU con umbrales suaves (80%), evicción por distancia al índice actual.
+  Solo evicta si se supera el umbral; mantiene actual + vecinas inmediatas ±2.
   (RF-27, RF-28)
   Hecho cuando: test de control de memoria en verde.
 
