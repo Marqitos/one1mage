@@ -131,7 +131,7 @@ Fecha: 2026-12-28
 | RF-53 | Test de zoom de reducción hasta ajustar a ventana | pendiente |
 | RF-54 | Test de restablecimiento de zoom a 100 % | pendiente |
 | RF-55 | Test de desplazamiento de imagen al 100 % | pendiente |
-| RF-56 | Test de `--help`: texto de uso, termina sin ventana ni msgbox | pendiente |
+| RF-56 | Test de `--help`: texto de uso, termina sin ventana ni msgbox | ok |
 | RF-57 | Test de fondo negro semitransparente o patrón de cuadros | pendiente |
 | RF-58 | Test de `--background <black\|checkered>` con precedencia general | pendiente |
 
@@ -147,6 +147,7 @@ Fecha: 2026-12-28
 ## Demo manual
 
 Pendiente de ejecutar desde `core/`:
+
 - Arrancar con `--lang en` y `--lang es`; comprobar mensajes en cada idioma.
 - Arrancar con `--config` a un archivo válido y a uno corrupto; comprobar comportamiento.
 - Comprobar contenido del log diario (`AAAAMMDD.log`) con tiempos de las fases.

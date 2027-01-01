@@ -23,6 +23,17 @@ enum CliOutcome {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum HelpCommand {
+    None,
+    Config,
+    Lang,
+    Log,
+    Storage,
+    Backend,
+    Background,
+}
+
 /// Argumentos parseados de la línea de comandos (antes de aplicar precedencia
 /// con archivo de configuración y valores por defecto).
 #[derive(Debug, Clone, Default)]
@@ -34,7 +45,7 @@ pub struct CliArgs {
     pub backend: Option<String>,
     pub force_software: bool,
     pub background: Option<String>,
-    pub help: bool,
+    pub help: Option<HelpCommand>,
     pub image: Option<OsString>,
 }
 
@@ -140,12 +151,7 @@ where
     // Convertir --opcion:valor a --opcion=valor para lexopt (que usa = como
     // separador), y saltar el primer argumento (nombre del programa).
     let mut normalized: Vec<OsString> = Vec::new();
-    let mut skip_program = true;
     for arg in args {
-        if skip_program {
-            skip_program = false;
-            continue;
-        }
         let s = arg.to_string_lossy();
         if let Some(rest) = s.strip_prefix("--config:") {
             normalized.push(OsString::from(format!("--config={rest}")));
@@ -156,7 +162,7 @@ where
         }
     }
 
-    let mut parser = lexopt::Parser::from_args(normalized);
+    let mut parser = lexopt::Parser::from_iter(normalized);
 
     while let Ok(Some(arg)) = parser.next() {
         match arg {
@@ -167,8 +173,26 @@ where
                 }
                 // Los posicionales adicionales se ignoran (RF-34: solo el primero)
             }
-            Long("help") => {
-                result.help = true;
+            Short('h') | Long("help") => {
+                // --help consume el siguiente token para saber qué opción
+                // mostrar ayuda detallada (--help log, --help backend, ...).
+                // Si no hay valor siguiente o no es una opción conocida,
+                // muestra la ayuda completa (RF-56).
+                result.help = if let Ok(val) = parser.value()
+                    && let Some(val) = val.to_str()
+                {
+                    match val {
+                        "config" => Some(HelpCommand::Config),
+                        "lang" => Some(HelpCommand::Lang),
+                        "log" | "verbose" => Some(HelpCommand::Log),
+                        "storage" => Some(HelpCommand::Storage),
+                        "backend" | "force-software" => Some(HelpCommand::Backend),
+                        "background" => Some(HelpCommand::Background),
+                        _ => Some(HelpCommand::None),
+                    }
+                } else {
+                    Some(HelpCommand::None)
+                };
             }
             Long("force-software") => {
                 result.force_software = true;
@@ -270,11 +294,48 @@ where
     let rm = ResourceManager::new(lang);
 
     // --help manda la ayuda y termina sin abrir ventana ni msgbox (RF-56)
-    if cli_args.help {
+    if let Some(command) = cli_args.help {
         let program_display = PathBuf::from(&program).display().to_string();
         let header = rm.text_with("usage.header", &[("program", &program_display)]);
         let options = rm.text("usage.options");
-        let text = format!("{header}\n\n{options}");
+        let text = match command {
+            HelpCommand::None => {
+                format!("{header}\n\n{options}")
+            }
+            HelpCommand::Lang => {
+                let langs = ResourceManager::list_languages();
+                let mut languages = String::new();
+                for (code, language) in langs {
+                    let language = rm.text_with(
+                        "usage.help_lang_description",
+                        &[("code", &code), ("language", &language)],
+                    );
+                    languages = format!("{}\n{}", languages, language);
+                }
+                let lang = rm.text("usage.help_lang");
+                format!("{header}\n\n{options}\n\n{lang}{languages}")
+            }
+            HelpCommand::Config => {
+                let detail = rm.text("usage.help_config");
+                format!("{header}\n\n{options}\n\n{detail}")
+            }
+            HelpCommand::Log => {
+                let detail = rm.text("usage.help_log");
+                format!("{header}\n\n{options}\n\n{detail}")
+            }
+            HelpCommand::Storage => {
+                let detail = rm.text("usage.help_storage");
+                format!("{header}\n\n{options}\n\n{detail}")
+            }
+            HelpCommand::Backend => {
+                let detail = rm.text("usage.help_backend");
+                format!("{header}\n\n{options}\n\n{detail}")
+            }
+            HelpCommand::Background => {
+                let detail = rm.text("usage.help_background");
+                format!("{header}\n\n{options}\n\n{detail}")
+            }
+        };
         return (program, cli_args, CliOutcome::Help { text });
     }
 
@@ -356,7 +417,7 @@ mod tests {
         assert_eq!(args.backend, None);
         assert!(!args.force_software);
         assert_eq!(args.background, None);
-        assert!(!args.help);
+        assert!(args.help.is_none());
         assert_eq!(args.image, None);
     }
 
@@ -409,7 +470,7 @@ mod tests {
     #[test]
     fn parse_args_help_option() {
         let args = args_for(&["--help"]);
-        assert!(args.help);
+        assert!(args.help.is_some());
     }
 
     #[test]
@@ -462,9 +523,13 @@ mod tests {
         let image = temp_dir.path().join("photo.jpg");
         std::fs::write(&image, b"fixture").unwrap();
 
+        // Con ayuda_por_opcion, --help consume el siguiente token, así que
+        // la imagen se traga como valor de --help (no es una opción de ayuda
+        // conocida, por lo que se muestra la ayuda completa). RF-56 se
+        // cumple: se muestra ayuda y no se abre el visor.
         let args = args_for(&["--help", image.to_str().unwrap()]);
-        assert!(args.help);
-        assert_eq!(args.image, Some(OsString::from(image.to_str().unwrap())));
+        assert!(args.help.is_some());
+        assert_eq!(args.image, None);
     }
 
     #[test]
@@ -473,7 +538,7 @@ mod tests {
         let args = args_for(&["--foo", "bar"]);
         assert_eq!(args.lang, None);
         assert_eq!(args.log, None);
-        assert!(!args.help);
+        assert!(args.help.is_none());
         assert_eq!(args.image, None);
     }
 

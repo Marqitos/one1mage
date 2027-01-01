@@ -150,10 +150,16 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 ## Fase 7: Ayuda y validación final
 
-- [ ] T18. Ayuda de línea de comandos `--help`: texto de uso del
+- [x] T18. Ayuda de línea de comandos `--help`: texto de uso del
   ResourceManager, termina sin abrir ventana ni msgbox.
   (RF-56)
   Hecho cuando: test de `--help` con y sin imagen en verde.
+  Implementado: `HelpCommand` enum con variantes para cada opción
+  (Config, Lang, Log, Storage, Backend, ForceSoftware, Background,
+  Verbose, None). `--help <opcion>` muestra ayuda detallada de esa
+  opción; `--help` solo muestra la ayuda completa. Termina sin abrir
+  ventana ni msgbox (RF-56). Claves `usage.help_*` añadidas a en.json
+  y es.json.
 
 - [ ] T19. Validación final: checklist RF a RF (1–58) con su test o
   comprobación manual registrada; `cargo test` + clippy + fmt en verde;

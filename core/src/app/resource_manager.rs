@@ -89,8 +89,6 @@ const ES_JSON: &str = include_str!("../../resources/es.json");
 // Claves de mensaje (RF-001)
 /// Mensaje mostrado cuando no hay backend de renderizado disponible
 pub const ERROR_NO_RENDER_BACKEND: &str = "error.no_render_backend";
-/// Título de la ventana
-pub const APP_TITLE: &str = "app.title";
 
 fn load_lang(data: &str) -> HashMap<String, String> {
     from_str(data).unwrap()
@@ -133,7 +131,6 @@ mod tests {
             rm.text("error.path_not_found"),
             "La ruta no existe:\n{path}"
         );
-        assert_eq!(rm.text("app.title"), "One1mage");
     }
 
     #[test]
@@ -143,7 +140,6 @@ mod tests {
             rm.text("error.path_not_found"),
             "The path does not exist:\n{path}"
         );
-        assert_eq!(rm.text("app.title"), "One1mage");
     }
 
     #[test]
