@@ -527,7 +527,7 @@ mod tests {
     use crate::app::app_config::AppConfig;
     use log::LevelFilter;
     use std::env;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
     use tempfile::tempdir;
 
@@ -633,6 +633,42 @@ mod tests {
     fn store_candidate(config: &AppConfig, candidate: &ImageInfo) {
         let mut database = AppService::new(config).database().clone_box();
         database.store_image_file(candidate).unwrap();
+    }
+
+    /// Borra al terminar el test (también si entra en pánico) los restos
+    /// que una caché con raíz vacía escribiría bajo el directorio de
+    /// trabajo (`<shard>/<W>x<H>/<hash>.bgra`, `<shard>/thumb/<hash>.pbgra`),
+    /// incluidos los directorios si quedan vacíos.
+    struct StrayCacheCleanup {
+        preview: PathBuf,
+        thumbnail: PathBuf,
+    }
+
+    impl StrayCacheCleanup {
+        fn new(hash: &SHA256) -> Self {
+            Self {
+                preview: crate::storage::Cache::preview_path(Path::new(""), hash, 200, 132),
+                thumbnail: crate::storage::Cache::thumbnail_path(Path::new(""), hash),
+            }
+        }
+
+        fn cleanup(&self) {
+            for path in [&self.preview, &self.thumbnail] {
+                let _ = std::fs::remove_file(path);
+                if let Some(parent) = path.parent()
+                    && let Ok(()) = std::fs::remove_dir(parent)
+                    && let Some(grandparent) = parent.parent()
+                {
+                    let _ = std::fs::remove_dir(grandparent);
+                }
+            }
+        }
+    }
+
+    impl Drop for StrayCacheCleanup {
+        fn drop(&mut self) {
+            self.cleanup();
+        }
     }
 
     fn write_cached_preview(config: &AppConfig, hash: &SHA256, width: u32, height: u32) {
@@ -780,6 +816,10 @@ mod tests {
     #[test]
     fn cache_write_failure_does_not_block_image() {
         let (_fixture, info) = fixture_info();
+        // La caché inaccesible tiene raíz vacía: si el hilo de fondo
+        // llegara a escribir, caería bajo el cwd; se limpia al salir.
+        let stray_cleanup = StrayCacheCleanup::new(&info.hash);
+        stray_cleanup.cleanup();
         let temp_dir = tempfile::tempdir().unwrap();
 
         // Forzar fallo de FileStoragePaths: la ruta de storage es un archivo,
@@ -812,6 +852,7 @@ mod tests {
             saw_complete,
             "se esperaba la imagen completa a pesar del fallo de caché"
         );
+        stray_cleanup.cleanup();
     }
 
     #[test]

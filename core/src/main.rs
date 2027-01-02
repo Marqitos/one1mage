@@ -99,7 +99,7 @@ mod tests {
             .read_dir()
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map_or(false, |ext| ext == "log"))
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "log"))
             .collect();
         assert!(
             !log_files.is_empty(),

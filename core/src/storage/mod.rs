@@ -324,6 +324,19 @@ impl Cache {
             .is_some()
     }
 
+    /// Una raíz vacía es la caché inaccesible de `NullStoragePaths`:
+    /// escribir ahí crearía rutas relativas (`<shard>/…`) bajo el
+    /// directorio de trabajo del proceso.
+    fn ensure_available(&self) -> std::io::Result<()> {
+        if self.0.as_os_str().is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "la ruta de la caché no está disponible",
+            ));
+        }
+        Ok(())
+    }
+
     /// Save a preview as raw PBGRA8 at
     /// `<shard>/<actual W>x<H>/<hash rest>.bgra` (atomically via a
     /// temporary file in the same directory).
@@ -332,6 +345,7 @@ impl Cache {
         hash: &crate::SHA256,
         image: &image::RgbaImage,
     ) -> std::io::Result<()> {
+        self.ensure_available()?;
         let path = Cache::preview_path(&self.0, hash, image.width(), image.height());
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -352,6 +366,7 @@ impl Cache {
         hash: &crate::SHA256,
         thumbnail: &WindowsThumbnail,
     ) -> std::io::Result<()> {
+        self.ensure_available()?;
         if thumbnail.width != 64 || thumbnail.height != 64 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -581,5 +596,22 @@ mod tests {
         let loaded = cache.cached_preview(&hash, 8, 6).expect("preview guardada");
         assert_eq!(loaded.dimensions(), (8, 6));
         assert_eq!(loaded.get_pixel(0, 0).0, [30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn save_with_empty_cache_root_fails_instead_of_writing_relative_paths() {
+        // La caché de NullStoragePaths tiene raíz vacía: guardar debe
+        // fallar sin escribir nada relativo al directorio de trabajo.
+        let cache = Cache(std::path::PathBuf::new());
+        let hash = sample_hash();
+        let image = image::RgbaImage::from_pixel(8, 6, image::Rgba([30, 20, 10, 255]));
+        let thumbnail = WindowsThumbnail {
+            width: 64,
+            height: 64,
+            bgra: vec![7; 64 * 64 * 4],
+        };
+
+        assert!(cache.save_preview(&hash, &image).is_err());
+        assert!(cache.save_thumbnail(&hash, &thumbnail).is_err());
     }
 }

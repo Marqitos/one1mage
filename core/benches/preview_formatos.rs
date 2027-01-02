@@ -73,7 +73,6 @@ fn main() {
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 85);
             enc.encode_image(&dyn_img).unwrap();
             drop(enc);
-            drop(cursor);
             std::hint::black_box(&jpg);
         });
         println!("    JPEG bytes: {}", jpg.len());
@@ -98,8 +97,10 @@ fn main() {
         println!("    RGBA16F bytes: {}", raw16.len());
         bench("RGBA16F raw -> RGBA8", 15, || {
             let u16s: Vec<u16> = raw16
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             let img = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(w, h, u16s)
                 .expect("raw16");
