@@ -129,18 +129,21 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34, RF-35)
   Hecho cuando: test de precarga de vecinas y primer pintado desde caché en verde.
 
-- [ ] T10b. Precarga de imagen completa de vecinas (siguiente/anterior) en
+- [x] T10b. Precarga de imagen completa de vecinas (siguiente/anterior) en
   `src/app/viewer.rs`: cargar la completa de la imagen actual y mantener
   precargadas las completas de sus vecinas inmediatas, tanto al abrir como
-  después de cada navegación. La completa conserva su resolución original;
-  la muestra Direct2D según el zoom.
-  Estado observado: al abrir se lanzan cargas completas para las vecinas
-  inmediatas; al navegar se carga completa la nueva imagen actual, pero las
-  nuevas vecinas se precargan como preview. Falta mantener completas las
-  vecinas inmediatas después de cada movimiento.
+  después de cada navegación. Al navegar, usar primero cualquier completa o
+  preview residente en RAM; con completa no buscar el original de nuevo y con
+  preview cargar el original omitiendo la preview persistida y miniatura de
+  Windows. La completa conserva su resolución original; la muestra Direct2D
+  según el zoom.
+  Las cargas completas de vecinas comparten el limitador de precarga en
+  segundo plano; la carga de la imagen actual conserva prioridad. La misma
+  ruta de precarga se usa al abrir y al navegar con teclado o galería.
   (RF-34)
-  Hecho cuando: tests confirman completa actual + vecinas inmediatas al
-  abrir y navegar, sin exceder la política de caché de T10d.
+  Hecho cuando: test de navegación confirma mensajes `Complete` para la
+  imagen destino y sus vecinas inmediatas. El límite/política de retención
+  sigue en T10d.
 
 - [x] T10c. **PLAN**: Precarga de previews en orden de navegación desde la
   imagen actual hacia afuera: prev, next, prev-1, next-1, prev-2, next-2...
@@ -165,8 +168,11 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
 
 - [x] T10e. **PLAN**: Manejo de navegación en `Viewer::run`: al recibir
   `navigate_receiver` (next/previous/gallery click), actualizar
-  `current_index`, mostrar preview cacheada si existe (`previews`),
-  sino cargar normal; lanzar nuevas precargas para nuevas vecinas.
+  `current_index`, pintar primero completa o preview de `AppWindow` si
+  reside en RAM; omitir toda carga actual si ya hay completa, y al haber solo
+  preview cargar el original omitiendo fuentes de preview de disco/Windows.
+  Sin acierto RAM, conservar el orden normal de búsqueda; lanzar nuevas
+  precargas para nuevas vecinas.
   (RF-32, RF-33, RF-35, RF-36)
   Hecho cuando: test de navegación completa en verde.
 

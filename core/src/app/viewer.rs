@@ -6,6 +6,7 @@ use crate::app::background_loader::{BackgroundImageLoader, LoadMessage, send_mes
 use crate::display::{Display, DisplayHandle};
 use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
+use crate::window::win32::ResidentImage;
 use image::RgbaImage;
 use log::{error, info};
 use std::cell::RefCell;
@@ -266,10 +267,6 @@ impl NavigationState {
         self.cpu_tracker.borrow_mut().insert_preview(path, image);
     }
 
-    fn cached_preview(&self, path: &Path) -> Option<RgbaImage> {
-        self.cpu_tracker.borrow().get_preview(path).cloned()
-    }
-
     fn navigate_direction(&self, is_next: bool) -> Option<NavigationTarget> {
         // El borrow del listado se suelta al salir del bloque, antes de
         // tocar los demás RefCell (nada de reentradas).
@@ -373,15 +370,126 @@ fn preload_indices(current: usize, total: usize, max: usize) -> Vec<usize> {
     indices
 }
 
-/// Maneja una navegación direccional (T10e): mueve el índice, muestra la
-/// preview cacheada si existe, carga la imagen destino y precarga las
-/// vecinas. Devuelve `false` si no hubo movimiento (extremo del listado).
-#[allow(clippy::too_many_arguments)]
-fn handle_direction_navigation(
+fn immediate_neighbor_indices(current: usize, total: usize) -> Vec<usize> {
+    [current.checked_sub(1), current.checked_add(1)]
+        .into_iter()
+        .flatten()
+        .filter(|&index| index < total)
+        .collect()
+}
+
+fn preload_immediate_complete_neighbors(
     state: &NavigationState,
     loader: &BackgroundImageLoader,
+    current: usize,
     preview_width: u32,
     preview_height: u32,
+    hwnd: HWND,
+    sender: &mpsc::Sender<LoadMessage>,
+) -> Vec<usize> {
+    let files = state.files_snapshot();
+    let neighbors = immediate_neighbor_indices(current, files.len());
+    for &index in &neighbors {
+        let file = &files[index];
+        loader.begin_load_neighbor_complete(
+            file,
+            preview_width,
+            preview_height,
+            hwnd,
+            sender.clone(),
+        );
+        state.remember_loaded(file.path());
+    }
+    neighbors
+}
+
+fn preload_navigation_neighbors(
+    state: &NavigationState,
+    loader: &BackgroundImageLoader,
+    current: usize,
+    preview_width: u32,
+    preview_height: u32,
+    hwnd: HWND,
+    sender: &mpsc::Sender<LoadMessage>,
+) {
+    let immediate_neighbors = preload_immediate_complete_neighbors(
+        state,
+        loader,
+        current,
+        preview_width,
+        preview_height,
+        hwnd,
+        sender,
+    );
+    let files = state.files_snapshot();
+    for index in preload_indices(current, files.len(), 100) {
+        if immediate_neighbors.contains(&index) {
+            continue;
+        }
+        loader.begin_load_neighbor(
+            &files[index],
+            preview_width,
+            preview_height,
+            hwnd,
+            sender.clone(),
+        );
+    }
+}
+
+fn begin_load_for_resident_image(
+    loader: &BackgroundImageLoader,
+    file: &FileInfo,
+    resident: ResidentImage,
+    preview_width: u32,
+    preview_height: u32,
+    hwnd: HWND,
+    sender: &mpsc::Sender<LoadMessage>,
+) {
+    match resident {
+        ResidentImage::Complete => {}
+        ResidentImage::Preview => {
+            loader.begin_load_original(file, preview_width, preview_height, hwnd, sender.clone())
+        }
+        ResidentImage::None => {
+            loader.begin_load(file, preview_width, preview_height, hwnd, sender.clone())
+        }
+    }
+}
+
+fn load_navigation_target_and_neighbors(
+    state: &NavigationState,
+    loader: &BackgroundImageLoader,
+    target: &NavigationTarget,
+    resident: ResidentImage,
+    preview_dimensions: (u32, u32),
+    hwnd: HWND,
+    sender: &mpsc::Sender<LoadMessage>,
+) {
+    let (preview_width, preview_height) = preview_dimensions;
+    begin_load_for_resident_image(
+        loader,
+        &target.file,
+        resident,
+        preview_width,
+        preview_height,
+        hwnd,
+        sender,
+    );
+    state.remember_loaded(target.file.path());
+    preload_navigation_neighbors(
+        state,
+        loader,
+        target.index,
+        preview_width,
+        preview_height,
+        hwnd,
+        sender,
+    );
+}
+
+/// Cambia el índice y notifica a la ventana antes de iniciar la carga.
+fn handle_direction_navigation(
+    state: &NavigationState,
     hwnd: HWND,
     sender: &mpsc::Sender<LoadMessage>,
     is_next: bool,
@@ -397,37 +505,8 @@ fn handle_direction_navigation(
         LoadMessage::GalleryCurrent(target.file.path()),
     );
 
-    // RF-35: primer pintado inmediato desde la preview cacheada en memoria;
-    // la carga completa en segundo plano la sustituye al llegar. Si no hay
-    // preview en memoria, begin_load emite la suya desde la caché en disco.
-    if let Some(cached) = state.cached_preview(&target.file.path()) {
-        send_message(
-            sender,
-            hwnd,
-            LoadMessage::Scaled(cached, target.file.path()),
-        );
-    }
-
-    loader.begin_load(
-        &target.file,
-        preview_width,
-        preview_height,
-        hwnd,
-        sender.clone(),
-    );
-    state.remember_loaded(target.file.path());
-
-    let files = state.files_snapshot();
-    for idx in preload_indices(target.index, files.len(), 100) {
-        loader.begin_load_neighbor(
-            &files[idx],
-            preview_width,
-            preview_height,
-            hwnd,
-            sender.clone(),
-        );
-    }
-
+    // AppWindow paints its resident complete/preview before this message
+    // invokes the navigation callback and starts any disk work.
     state.manage_memory(target.index);
     true
 }
@@ -555,74 +634,50 @@ impl AppRunner for Viewer {
         // T15b: la galería se dibuja y se pulsa en el orden del
         // FolderListing, destacando la imagen inicial como actual.
         handle.set_gallery_order(files.iter().map(|file| file.path()).collect());
-        handle.set_gallery_current(file_info.path());
+        let resident = handle.set_gallery_current(file_info.path());
 
         // Load image in background and send to UI thread
-        background_loader.begin_load(
+        begin_load_for_resident_image(
+            &background_loader,
             &file_info,
+            resident,
             preview_width,
             preview_height,
             handle.hwnd(),
-            image_sender.clone(),
+            &image_sender,
         );
+        self.navigation.remember_loaded(file_info.path());
 
         // T10b: precarga de imagen completa de las vecinas inmediatas.
         // T10c: precarga de previews en orden de navegación (prev, next,
         // prev-1, next-1…) hasta 100 o toda la carpeta.
-        {
-            let current = current_index.unwrap_or(0);
-            let total = files.len();
-            for neighbor in [current.checked_sub(1), usize::checked_add(current, 1)]
-                .into_iter()
-                .flatten()
-                .filter(|&idx| idx < total)
-            {
-                let file = &files[neighbor];
-                background_loader.begin_load_neighbor(
-                    file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                background_loader.begin_load(
-                    file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                self.navigation.remember_loaded(file.path());
-            }
-            for idx in preload_indices(current, total, 100) {
-                background_loader.begin_load_neighbor(
-                    &files[idx],
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-            }
-        }
+        preload_navigation_neighbors(
+            &self.navigation,
+            &background_loader,
+            current_index.unwrap_or(0),
+            preview_width,
+            preview_height,
+            handle.hwnd(),
+            &image_sender,
+        );
 
-        // Set navigation callback: when a gallery thumbnail is clicked,
-        // load that image in the background (gallery_current is updated
-        // by the window procedure in WM_LBUTTONUP). T10e: also sync the
-        // listing index so a later arrow-key navigation continues from the
-        // clicked image.
-        let background_loader_for_nav = BackgroundImageLoader::new(&self.config);
+        // The window invokes this after selecting the current image from
+        // resident memory, so the callback can skip unnecessary disk work.
+        // T10e also syncs the listing index for later arrow-key navigation.
         let hwnd = handle.hwnd();
         let image_sender_for_nav = image_sender.clone();
         let navigation_for_gallery = Rc::clone(&self.navigation);
-        handle.set_navigate_callback(Box::new(move |path: PathBuf| {
-            navigation_for_gallery.select_path(&path);
-            if let Ok(file_info) = FileInfo::from_path(&path) {
-                background_loader_for_nav.begin_load(
-                    &file_info,
-                    preview_width,
-                    preview_height,
+        let background_loader_for_gallery = BackgroundImageLoader::new(&self.config);
+        handle.set_navigate_callback(Box::new(move |path: PathBuf, resident| {
+            if let Some(target) = navigation_for_gallery.select_path(&path) {
+                load_navigation_target_and_neighbors(
+                    &navigation_for_gallery,
+                    &background_loader_for_gallery,
+                    &target,
+                    resident,
+                    (preview_width, preview_height),
                     hwnd,
-                    image_sender_for_nav.clone(),
+                    &image_sender_for_nav,
                 );
             }
         }));
@@ -630,16 +685,12 @@ impl AppRunner for Viewer {
         // T10e: directional navigation callback (keyboard left/right),
         // registered on the original handle: its AppWindow is the instance
         // the window procedure reads via GWLP_USERDATA.
-        let background_loader_for_dir = BackgroundImageLoader::new(&self.config);
         let hwnd_for_dir = handle.hwnd();
         let image_sender_for_dir = image_sender.clone();
         let navigation_for_dir = Rc::clone(&self.navigation);
         handle.set_navigate_direction_callback(Box::new(move |is_next: bool| {
             handle_direction_navigation(
                 &navigation_for_dir,
-                &background_loader_for_dir,
-                preview_width,
-                preview_height,
                 hwnd_for_dir,
                 &image_sender_for_dir,
                 is_next,
@@ -749,41 +800,56 @@ mod tests {
     }
 
     #[test]
-    fn navigation_next_updates_index_and_shows_cached_preview_first() {
+    fn resident_complete_does_not_start_a_disk_load() {
         let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
-        let files = state.files_snapshot();
-        state.store_preview(files[1].path(), RgbaImage::new(2, 2));
-
+        let file = state.files_snapshot().remove(0);
         let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
         let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
-        let moved =
-            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+
+        begin_load_for_resident_image(
+            &loader,
+            &file,
+            ResidentImage::Complete,
+            200,
+            200,
+            HWND::default(),
+            &sender,
+        );
+
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn navigation_next_notifies_ui_before_starting_image_loading() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let files = state.files_snapshot();
+
+        let (sender, receiver) = mpsc::channel();
+        let moved = handle_direction_navigation(&state, HWND::default(), &sender, true);
 
         assert!(moved);
         assert_eq!(state.current_index(), Some(1));
-        // La galería se entera de la nueva actual y la preview cacheada se
-        // envía antes de lanzar la carga completa.
+        // The UI first selects its resident complete/preview, then the
+        // navigation callback decides whether disk loading is needed.
         let first = receiver
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         assert!(matches!(&first, LoadMessage::GalleryCurrent(path) if *path == files[1].path()));
-        let second = receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        assert!(matches!(second, LoadMessage::Scaled(..)));
+        assert!(
+            receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err()
+        );
     }
 
     #[test]
     fn directional_navigation_tells_gallery_the_new_current_image() {
         let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
         let files = state.files_snapshot();
-        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
-        let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
 
-        let moved =
-            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+        let moved = handle_direction_navigation(&state, HWND::default(), &sender, true);
 
         assert!(moved);
         // Primer mensaje: la galería debe destacar la nueva imagen actual
@@ -798,14 +864,83 @@ mod tests {
     }
 
     #[test]
-    fn navigation_previous_at_first_image_keeps_current_and_loads_nothing() {
-        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
-        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+    fn directional_navigation_preloads_full_images_for_immediate_neighbors() {
+        let images_dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for name in ["a.png", "b.png", "c.png"] {
+            let path = images_dir.path().join(name);
+            RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+                .save(&path)
+                .unwrap();
+            paths.push(path);
+        }
+
+        let listing = FolderListing::from_path(&paths[0]).unwrap();
+        let state = Rc::new(NavigationState::new(MemoryBudget::calculate()));
+        state.set_listing(listing);
+        let storage_dir = tempfile::tempdir().unwrap();
+        let config = AppConfig::with_custom_storage(
+            true,
+            "en".to_string(),
+            LevelFilter::Off,
+            storage_dir.path().to_path_buf(),
+        );
+        let mut service = crate::app::AppService::new(&config);
+        let _ = service.database();
         let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
 
-        let moved =
-            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, false);
+        let target = state.navigate_direction(true).unwrap();
+        load_navigation_target_and_neighbors(
+            &state,
+            &loader,
+            &target,
+            ResidentImage::None,
+            (200, 200),
+            HWND::default(),
+            &sender,
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut completed = std::collections::HashSet::new();
+        while completed.len() < paths.len() {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match receiver.recv_timeout(remaining) {
+                Ok(LoadMessage::Complete(_, path)) => {
+                    completed.insert(path);
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("el canal de cargas se cerró antes de recibir las completas")
+                }
+            }
+        }
+
+        let missing: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !completed.contains(path))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "faltaron cargas completas para: {}",
+            missing
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    #[test]
+    fn navigation_previous_at_first_image_keeps_current_and_loads_nothing() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let (sender, receiver) = mpsc::channel();
+
+        let moved = handle_direction_navigation(&state, HWND::default(), &sender, false);
 
         assert!(!moved);
         assert_eq!(state.current_index(), Some(0));
@@ -819,11 +954,8 @@ mod tests {
         state.select_path(&files[2].path());
         assert_eq!(state.current_index(), Some(2));
 
-        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
-        let loader = BackgroundImageLoader::new(&config);
         let (sender, _receiver) = mpsc::channel();
-        let moved =
-            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+        let moved = handle_direction_navigation(&state, HWND::default(), &sender, true);
 
         assert!(!moved);
         assert_eq!(state.current_index(), Some(2));

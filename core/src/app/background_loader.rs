@@ -21,10 +21,9 @@ use crate::window::win32::WM_IMAGE_LOADED;
 
 const PREFIX_LEN: usize = 64 * 1024;
 
-/// Limitador de concurrencia para precargas (vecinas y galería): sin él,
-/// navegar lanza hasta ~100 hilos que abren BD y decodifican a la vez,
-/// compitiendo con la carga principal por CPU/disco/BD. La carga de la
-/// imagen destino (`begin_load`) no pasa por aquí: es prioritaria.
+/// Limitador de concurrencia para precargas (vecinas completas, previews y
+/// galería). La carga de la imagen destino (`begin_load`) no pasa por aquí:
+/// es prioritaria.
 struct ConcurrencyLimiter {
     active: Mutex<usize>,
     freed: Condvar,
@@ -126,6 +125,13 @@ pub struct BackgroundImageLoader {
     //service: AppService,
 }
 
+#[derive(Clone, Copy)]
+enum LoadMode {
+    Current,
+    NeighborComplete,
+    OriginalOnly,
+}
+
 impl BackgroundImageLoader {
     /// Create a new background image loader
     pub fn new(config: &AppConfig) -> Self {
@@ -145,11 +151,72 @@ impl BackgroundImageLoader {
         hwnd: HWND,
         sender: mpsc::Sender<LoadMessage>,
     ) {
+        self.begin_load_with_preload_limit(
+            file_info,
+            preview_width,
+            preview_height,
+            hwnd,
+            sender,
+            LoadMode::Current,
+        );
+    }
+
+    pub fn begin_load_original(
+        &self,
+        file_info: &FileInfo,
+        preview_width: u32,
+        preview_height: u32,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
+    ) {
+        self.begin_load_with_preload_limit(
+            file_info,
+            preview_width,
+            preview_height,
+            hwnd,
+            sender,
+            LoadMode::OriginalOnly,
+        );
+    }
+
+    /// Load a neighboring image in full while sharing the background preload limit.
+    pub fn begin_load_neighbor_complete(
+        &self,
+        file_info: &FileInfo,
+        preview_width: u32,
+        preview_height: u32,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
+    ) {
+        self.begin_load_with_preload_limit(
+            file_info,
+            preview_width,
+            preview_height,
+            hwnd,
+            sender,
+            LoadMode::NeighborComplete,
+        );
+    }
+
+    fn begin_load_with_preload_limit(
+        &self,
+        file_info: &FileInfo,
+        preview_width: u32,
+        preview_height: u32,
+        hwnd: HWND,
+        sender: mpsc::Sender<LoadMessage>,
+        mode: LoadMode,
+    ) {
         let file_info = file_info.clone();
         let mut service = AppService::new(&self.config);
         let hwnd_value = hwnd.0 as isize;
 
         std::thread::spawn(move || {
+            let _preload_permit = if matches!(mode, LoadMode::NeighborComplete) {
+                Some(PRELOAD_LIMITER.acquire())
+            } else {
+                None
+            };
             // SAFETY: hwnd_value originated from a valid HWND and is reconstructed only for
             // posting the load-message notification to the owning UI thread.
             let hwnd = HWND(hwnd_value as *mut c_void);
@@ -177,8 +244,12 @@ impl BackgroundImageLoader {
             let hash64k = SHA256::from_slice(&prefix[..prefix_len]);
             info!("Hash 64K calculado en {:?}", hash64k_start.elapsed());
 
-            let candidate = service.database().get_by_partial(&file_info, &hash64k);
-            let mut sent_first_paint = false;
+            let candidate = if matches!(mode, LoadMode::OriginalOnly) {
+                None
+            } else {
+                service.database().get_by_partial(&file_info, &hash64k)
+            };
+            let mut sent_first_paint = matches!(mode, LoadMode::OriginalOnly);
             if let Some(candidate) = &candidate {
                 debug!(
                     "Candidato probable encontrado para '{}': {}",
@@ -844,6 +915,25 @@ mod tests {
             LoadMessage::Scaled(image, _) => assert_eq!(image.dimensions(), (200, 132)),
             _ => panic!("se esperaba la preview real con proporción preservada"),
         }
+    }
+
+    #[test]
+    fn begin_load_original_skips_persisted_preview_when_memory_preview_is_available() {
+        let (_fixture, info) = fixture_info();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config = persistent_config(temp_dir.path());
+        store_candidate(&config, &info);
+        write_cached_preview(&config, &info.hash, 200, 132);
+
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        loader.begin_load_original(&info.file, 200, 200, HWND::default(), sender);
+
+        let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(
+            matches!(first, LoadMessage::Complete(..)),
+            "con una preview residente debe cargarse el original sin emitir una preview de disco"
+        );
     }
 
     #[test]

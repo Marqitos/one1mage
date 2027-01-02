@@ -52,6 +52,13 @@ const PREVIEW_CACHE_MAX: usize = 100;
 const COMPLETE_CACHE_MAX_COUNT: usize = 3;
 const COMPLETE_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResidentImage {
+    Complete,
+    Preview,
+    None,
+}
+
 /// Custom message for gallery thumbnail click navigation
 pub const WM_NAVIGATE: u32 = WM_USER + 2;
 
@@ -96,7 +103,7 @@ pub struct AppWindow {
     /// Channel receiver for navigation requests (gallery thumbnail click).
     pub navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
     /// Callback to navigate to a different image (set by Viewer::run).
-    pub navigate_callback: Option<Box<dyn FnMut(PathBuf)>>,
+    pub navigate_callback: Option<Box<dyn FnMut(PathBuf, ResidentImage)>>,
     /// Callback for directional navigation (next/previous) via keyboard.
     pub navigate_direction_callback: Option<Box<dyn FnMut(bool)>>, // true = next, false = previous
 }
@@ -134,10 +141,9 @@ impl AppWindow {
 
     /// Marca `path` como imagen actual de la galería y refresca el strip.
     ///
-    /// Orden de pintado al navegar: primero la completa en memoria si
-    /// está, después la preview en memoria; el loader aportará luego la
-    /// de disco/Windows y la completa del original.
-    pub fn set_gallery_current(&mut self, path: PathBuf) {
+    /// Pinta primero la imagen residente, si existe, e informa al coordinador
+    /// para omitir las fuentes secundarias que ya no hacen falta.
+    pub fn set_gallery_current(&mut self, path: PathBuf) -> ResidentImage {
         if self
             .pending_complete
             .as_ref()
@@ -153,11 +159,15 @@ impl AppWindow {
             if let Err(error) = self.update_image((*complete).clone()) {
                 self.record_failure(error);
             }
+            ResidentImage::Complete
         } else if let Some(preview) = self.previews.get(&path).cloned() {
             self.center_image_path = Some(path);
             if let Err(error) = self.update_image(preview) {
                 self.record_failure(error);
             }
+            ResidentImage::Preview
+        } else {
+            ResidentImage::None
         }
     }
 
@@ -329,7 +339,10 @@ impl AppWindow {
                 }
             }
             LoadMessage::GalleryCurrent(path) => {
-                self.set_gallery_current(path);
+                let resident = self.set_gallery_current(path.clone());
+                if let Some(callback) = &mut self.navigate_callback {
+                    callback(path, resident);
+                }
             }
             LoadMessage::GalleryThumb(image, path) => {
                 self.gallery_thumbnails
@@ -803,9 +816,9 @@ unsafe extern "system" fn window_proc(
                     LRESULT(0)
                 } else if let Some(clicked_path) = gallery_click_path(hwnd, &*state_ptr, lparam) {
                     let state = &mut *state_ptr;
-                    state.set_gallery_current(clicked_path.clone());
+                    let resident = state.set_gallery_current(clicked_path.clone());
                     if let Some(callback) = &mut state.navigate_callback {
-                        callback(clicked_path);
+                        callback(clicked_path, resident);
                     }
                     LRESULT(0)
                 } else {
@@ -1106,6 +1119,60 @@ mod tests {
         state.set_gallery_current(clicked.clone());
 
         assert_eq!(state.center_image_path, Some(clicked));
+    }
+
+    #[test]
+    fn set_gallery_current_reports_complete_before_preview() {
+        let mut state = app_window();
+        let path = PathBuf::from("cached.jpg");
+        state.complete_cache.insert(
+            path.clone(),
+            std::sync::Arc::new(image::RgbaImage::new(4, 4)),
+        );
+        state
+            .previews
+            .insert(path.clone(), image::RgbaImage::new(2, 2));
+
+        assert_eq!(
+            state.set_gallery_current(path.clone()),
+            ResidentImage::Complete
+        );
+
+        state.complete_cache.remove(&path);
+        assert_eq!(
+            state.set_gallery_current(path.clone()),
+            ResidentImage::Preview
+        );
+
+        state.previews.remove(&path);
+        assert_eq!(state.set_gallery_current(path), ResidentImage::None);
+    }
+
+    #[test]
+    fn gallery_current_callback_receives_resident_image_kind() {
+        let mut state = app_window();
+        let path = PathBuf::from("cached.jpg");
+        let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let reported_by_callback = std::rc::Rc::clone(&reported);
+        state.navigate_callback = Some(Box::new(move |_, resident| {
+            reported_by_callback.borrow_mut().push(resident);
+        }));
+        state.complete_cache.insert(
+            path.clone(),
+            std::sync::Arc::new(image::RgbaImage::new(4, 4)),
+        );
+        state
+            .previews
+            .insert(path.clone(), image::RgbaImage::new(2, 2));
+
+        state.handle_load_message(LoadMessage::GalleryCurrent(path.clone()));
+        state.complete_cache.remove(&path);
+        state.handle_load_message(LoadMessage::GalleryCurrent(path));
+
+        assert_eq!(
+            *reported.borrow(),
+            vec![ResidentImage::Complete, ResidentImage::Preview]
+        );
     }
 
     #[test]

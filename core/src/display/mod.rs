@@ -87,8 +87,11 @@ impl DisplayHandle {
         self.window.show_invalid_format()
     }
 
-    /// Set the navigation callback invoked when a gallery thumbnail is clicked.
-    pub fn set_navigate_callback(&mut self, callback: Box<dyn FnMut(PathBuf)>) {
+    /// Set the callback for gallery and directional image navigation.
+    pub fn set_navigate_callback(
+        &mut self,
+        callback: Box<dyn FnMut(PathBuf, crate::window::win32::ResidentImage)>,
+    ) {
         self.window.set_navigate_callback(callback);
     }
 
@@ -98,8 +101,8 @@ impl DisplayHandle {
     }
 
     /// Mark the path currently shown as the gallery's current image.
-    pub fn set_gallery_current(&mut self, path: PathBuf) {
-        self.window.set_gallery_current(path);
+    pub fn set_gallery_current(&mut self, path: PathBuf) -> crate::window::win32::ResidentImage {
+        self.window.set_gallery_current(path)
     }
 
     /// Fix the navigation (`FolderListing`) order for the gallery.

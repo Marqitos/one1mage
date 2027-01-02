@@ -28,12 +28,13 @@ El orden inmediato en la ventana es:
 
 1. Imagen completa residente en RAM.
 2. Preview residente en RAM.
-3. Preview persistida en disco asociada a una candidata encontrada por hash
-   parcial. Se puede mostrar provisionalmente; el hash completo se verifica
-   después y un mismatch debe sustituirla por la imagen de la identidad
-   correcta.
-4. Miniatura disponible en la caché de Windows, solicitada a **1024 px** y
-   reducida al tamaño de preview de la ventana.
+3. Si no hay imagen residente, preview persistida en disco asociada a una
+   candidata encontrada por hash parcial. Se puede mostrar provisionalmente;
+   el hash completo se verifica después y un mismatch debe sustituirla por la
+   imagen de la identidad correcta.
+4. Si no hay imagen residente ni preview persistida, miniatura disponible en
+   la caché de Windows, solicitada a **1024 px** y reducida al tamaño de
+   preview de la ventana.
 5. Original. Se decodifica a sus dimensiones originales; no se reduce la
    imagen completa al tamaño de preview. Direct2D determina el rectángulo de
    destino según el área visible y el zoom vigente.
@@ -43,10 +44,13 @@ escalada del original como primer pintado mientras termina la decodificación
 completa. Esa preview transitoria no cambia las dimensiones ni la resolución
 de la imagen completa.
 
-Al navegar, `set_gallery_current` pinta primero la completa residente y, si
-no está, la preview residente. Luego `begin_load` completa las fuentes que
-falten sin bloquear el hilo de UI. La miniatura de Windows se obtiene solo
-desde su caché; si no está disponible, se continúa con la siguiente fuente.
+Al navegar, `set_gallery_current` informa si ya pintó una completa o preview
+residente. Si encontró una completa, no se inicia carga del archivo actual.
+Si encontró una preview, se carga el original en segundo plano omitiendo las
+búsquedas de preview persistida y miniatura de Windows. Sin acierto en RAM, se
+usa `begin_load` con el orden normal de fuentes. En los tres casos se siguen
+programando las precargas completas de las vecinas, sin bloquear el hilo de
+UI.
 
 ## Caché residente de imágenes completas
 
@@ -59,10 +63,10 @@ inmediata mientras haya una alternativa menos prioritaria.
 Estado del código observado: `AppWindow.complete_cache` limita actualmente a
 3 imágenes y 256 MiB, y selecciona desalojos por distancia a la imagen actual.
 No implementa todavía la retención de hasta 5 imágenes con prioridad de las
-últimas vistas. Además, al abrir se inician cargas completas para las vecinas
-inmediatas; después de navegar se carga completa la nueva actual, pero las
-nuevas vecinas se precargan como previews. Estos puntos quedan pendientes en
-T10b y T10d.
+últimas vistas. Al abrir y después de navegar con teclado o galería, se
+solicitan cargas completas para la nueva actual y sus vecinas inmediatas.
+Las completas de vecinas usan el limitador de precarga compartido. La política
+de retención de cinco imágenes sigue pendiente en T10d.
 
 La caché de previews en memoria y la caché persistente en disco son distintas
 de esta política. La precarga de previews tiene un máximo de 100 posiciones;
@@ -83,8 +87,6 @@ la caché persistente no tiene límite ni limpieza automática en esta spec
 
 ## Trabajo pendiente
 
-- Completar la precarga de imagen completa de las vecinas después de cada
-  navegación (T10b).
 - Cambiar la política de completas residentes a un máximo de cinco, con
   actual/vecinas y últimas vistas prioritarias (T10d).
 - Implementar `1mage.xml` y la precedencia sobre `.picasa.ini` (T11b).
@@ -93,7 +95,8 @@ la caché persistente no tiene límite ni limpieza automática en esta spec
 
 ## Validación observada
 
-En Windows, desde `core/`: `cargo test` ejecutó 243 tests, con 241 pasados y
-2 fallidos reproducibles; `cargo clippy -- -D warnings`, `cargo fmt -- --check`
-y `git diff --check` pasaron. Los nombres de los tests y el detalle por RF
-están en `validacion.md`.
+En Windows, desde `core/`: `cargo test` ejecutó 248 tests, con 246 pasados y
+2 fallidos reproducibles; pasan las pruebas de prioridad RAM, el salto de
+búsquedas de preview al tener una preview residente y la precarga T10b.
+`cargo clippy -- -D warnings`, `cargo fmt -- --check` y `git diff --check`
+pasaron. Los nombres de los tests y el detalle por RF están en `validacion.md`.

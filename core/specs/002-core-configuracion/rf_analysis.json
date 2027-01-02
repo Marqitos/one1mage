@@ -4,8 +4,8 @@
   "nota": "Estado basado en el árbol de trabajo local de Windows. Hay cambios sin commit; los resultados no representan solo el último commit.",
   "verificacion": {
     "cargo_test": {
-      "ejecutados": 243,
-      "pasaron": 241,
+      "ejecutados": 248,
+      "pasaron": 246,
       "fallaron": 2,
       "fallos_reproducibles": [
         "app::background_loader::tests::hash_mismatch_replaces_the_cached_preview_with_the_decoded_image",
@@ -20,8 +20,8 @@
   "orden_de_busqueda_observado": [
     "1. Imagen completa residente en RAM",
     "2. Preview residente en RAM",
-    "3. Preview persistida asociada a candidata por hash parcial; se muestra provisionalmente y se verifica el hash completo después",
-    "4. Miniatura cacheada de Windows solicitada a 1024 px y escalada al tamaño de preview",
+    "3. Sin imagen residente: preview persistida asociada a candidata por hash parcial; se muestra provisionalmente y se verifica el hash completo después",
+    "4. Sin imagen residente ni preview persistida: miniatura cacheada de Windows solicitada a 1024 px y escalada al tamaño de preview",
     "5. Original decodificado a resolución nativa; Direct2D aplica el zoom al presentarlo"
   ],
   "estado_rf_relevantes": {
@@ -88,12 +88,15 @@
   ],
   "tareas_de_cache_pendientes": [
     {
-      "tarea": "T10b",
-      "descripcion": "Al navegar, mantener en RAM la completa actual y las completas de sus vecinas inmediatas; ahora las nuevas vecinas se precargan como previews."
-    },
-    {
       "tarea": "T10d",
       "descripcion": "La caché de completas debe guardar hasta 5 imágenes: actual, vecinas anterior/siguiente y, en los espacios restantes, imágenes vistas recientemente. El código actual limita a 3 completas y 256 MiB y desaloja por distancia."
+    }
+  ],
+  "tareas_completadas_en_esta_actualizacion": [
+    {
+      "tarea": "T10b",
+      "test": "app::viewer::tests::directional_navigation_preloads_full_images_for_immediate_neighbors",
+      "descripcion": "La imagen actual y sus vecinas inmediatas se cargan completas en segundo plano al abrir y tras navegar con teclado o galería."
     }
   ]
 }

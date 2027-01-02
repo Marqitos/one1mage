@@ -97,8 +97,11 @@ impl Window {
         })
     }
 
-    /// Set the navigation callback invoked when a gallery thumbnail is clicked.
-    pub fn set_navigate_callback(&mut self, callback: Box<dyn FnMut(PathBuf)>) {
+    /// Set the callback for gallery and directional image navigation.
+    pub fn set_navigate_callback(
+        &mut self,
+        callback: Box<dyn FnMut(PathBuf, win32::ResidentImage)>,
+    ) {
         self.app_window.navigate_callback = Some(callback);
     }
 
@@ -109,8 +112,8 @@ impl Window {
     }
 
     /// Mark the path currently shown as the gallery's current image.
-    pub fn set_gallery_current(&mut self, path: PathBuf) {
-        self.app_window.set_gallery_current(path);
+    pub fn set_gallery_current(&mut self, path: PathBuf) -> win32::ResidentImage {
+        self.app_window.set_gallery_current(path)
     }
 
     /// Fix the navigation (`FolderListing`) order used to draw and hit-test

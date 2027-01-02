@@ -5,10 +5,17 @@ Entorno: Windows, ejecución local desde `core/`.
 
 ## Resultado
 
-- `cargo test`: 243 tests ejecutados; 241 pasan y 2 fallan.
+- `cargo test`: 248 tests ejecutados; 246 pasan y 2 fallan.
 - Los dos fallos se repitieron individualmente y son reproducibles:
   - `app::background_loader::tests::hash_mismatch_replaces_the_cached_preview_with_the_decoded_image`
   - `window::win32::tests::stale_complete_from_previous_navigation_is_not_accepted`
+- La prueba nueva de T10b,
+  `app::viewer::tests::directional_navigation_preloads_full_images_for_immediate_neighbors`,
+  falló antes del cambio porque solo llegaba `Complete` para la imagen destino;
+  pasa ahora con cargas completas de sus vecinas inmediatas.
+- Las pruebas de navegación confirman prioridad y propagación del tipo de
+  caché residente (`Complete` antes que `Preview`), y que una preview residente
+  carga el original sin emitir una preview de disco.
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
 - `git diff --check`: limpio.
@@ -56,7 +63,7 @@ regresión/corrección.
 | RF-31 | Test de imagen actual situada en el orden de navegación | ok |
 | RF-32 | Test de botón siguiente / flecha derecha | ok |
 | RF-33 | Test de botón anterior / flecha izquierda | ok |
-| RF-34 | Test de precarga en segundo plano de vecinas | ok |
+| RF-34 | `directional_navigation_preloads_full_images_for_immediate_neighbors`; completas de actual y vecinas llegan en segundo plano | ok |
 | RF-35 | Tests de primer pintado desde caché; `stale_complete_from_previous_navigation_is_not_accepted` falla | fallo reproducible |
 | RF-36 | Test de detención en primera y última imagen | ok |
 | RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | ok |
