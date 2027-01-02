@@ -83,6 +83,7 @@ mod tests {
             navigate_sender: None,
             navigate_receiver: None,
             navigate_callback: None,
+            navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,

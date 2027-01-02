@@ -92,6 +92,11 @@ impl DisplayHandle {
         self.window.set_navigate_callback(callback);
     }
 
+    /// Set the directional (next/previous) navigation callback.
+    pub fn set_navigate_direction_callback(&mut self, callback: Box<dyn FnMut(bool)>) {
+        self.window.set_navigate_direction_callback(callback);
+    }
+
     /// Send image from background thread (posts WM_IMAGE_LOADED message)
     pub fn send_image(&self, message: LoadMessage) -> Result<()> {
         if let Some(sender) = &self.image_sender {
@@ -664,6 +669,7 @@ mod tests {
             navigate_sender: None,
             navigate_receiver: None,
             navigate_callback: None,
+            navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,

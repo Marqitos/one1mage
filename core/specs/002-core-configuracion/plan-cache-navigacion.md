@@ -1,6 +1,7 @@
 # Plan de Mejoras: Caché y Navegación (Spec 002)
 
 ## Objetivo
+
 Alinear la implementación actual de caché y navegación con los requisitos de la spec 002, enfocándose en RF-23 a RF-36.
 
 ## Estado Actual vs. Objetivo

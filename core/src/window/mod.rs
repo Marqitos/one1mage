@@ -102,6 +102,12 @@ impl Window {
         self.app_window.navigate_callback = Some(callback);
     }
 
+    /// Set the directional (next/previous) navigation callback, invoked on
+    /// the left/right arrow keys.
+    pub fn set_navigate_direction_callback(&mut self, callback: Box<dyn FnMut(bool)>) {
+        self.app_window.navigate_direction_callback = Some(callback);
+    }
+
     /// Display an image in the window
     pub fn display_image(&mut self, image: image::RgbaImage) -> Result<()> {
         // Update the renderer with the new image
@@ -188,6 +194,7 @@ mod tests {
             navigate_sender: None,
             navigate_receiver: None,
             navigate_callback: None,
+            navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,

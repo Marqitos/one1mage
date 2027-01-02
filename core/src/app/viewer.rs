@@ -2,7 +2,7 @@ use crate::FileInfo;
 use crate::MimeType;
 use crate::app::AppRunner;
 use crate::app::app_config::AppConfig;
-use crate::app::background_loader::BackgroundImageLoader;
+use crate::app::background_loader::{BackgroundImageLoader, LoadMessage, send_message};
 use crate::display::{Display, DisplayHandle};
 use crate::files::FolderListing;
 use crate::launch_origin::{LaunchOrigin, detect, show_message_box};
@@ -13,6 +13,9 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 /// Presupuesto de memoria para caché de imágenes (CPU y GPU)
@@ -199,25 +202,239 @@ impl GpuCacheTracker {
     }
 }
 
+/// Imagen destino tras una navegación (T10e).
+struct NavigationTarget {
+    index: usize,
+    file: FileInfo,
+}
+
+/// Estado de navegación compartido entre `Viewer` y el callback de ventana.
+///
+/// El callback registrado en `AppWindow` es `'static` (lo invoca el window
+/// procedure), así que no puede capturar `&Viewer`: el estado vive en un
+/// `Rc` clonado a ambos lados. Ambos lados corren en el hilo de UI (el
+/// bucle de mensajes es el mismo hilo que ejecuta `run`), de ahí `Rc` y no
+/// `Arc`: los `RefCell` internos no son `Sync`.
+struct NavigationState {
+    folder_listing: RefCell<Option<FolderListing>>,
+    current_index: RefCell<Option<usize>>,
+    cpu_tracker: RefCell<CpuCacheTracker>,
+    gpu_tracker: RefCell<GpuCacheTracker>,
+    loaded_images: RefCell<Vec<PathBuf>>,
+}
+
+impl NavigationState {
+    fn new(budget: MemoryBudget) -> Self {
+        Self {
+            folder_listing: RefCell::new(None),
+            current_index: RefCell::new(None),
+            cpu_tracker: RefCell::new(CpuCacheTracker::new(budget.clone())),
+            gpu_tracker: RefCell::new(GpuCacheTracker::new(budget)),
+            loaded_images: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn set_listing(&self, listing: FolderListing) {
+        let index = *listing.current_index();
+        *self.folder_listing.borrow_mut() = Some(listing);
+        *self.current_index.borrow_mut() = index;
+    }
+
+    #[cfg(test)]
+    fn current_index(&self) -> Option<usize> {
+        *self.current_index.borrow()
+    }
+
+    fn files_snapshot(&self) -> Vec<FileInfo> {
+        self.folder_listing
+            .borrow()
+            .as_ref()
+            .map(|listing| listing.files().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn remember_loaded(&self, path: PathBuf) {
+        self.loaded_images.borrow_mut().push(path);
+    }
+
+    // Solo lo alimentan los tests: en producción las previews precargadas
+    // llegan a la ventana por canal y el primer pintado lo cubre la caché
+    // en disco de begin_load (RF-35); este método deja el punto de entrada
+    // para poblar la caché en memoria si el loader pasa a notificarlas.
+    #[cfg(test)]
+    fn store_preview(&self, path: PathBuf, image: RgbaImage) {
+        self.cpu_tracker.borrow_mut().insert_preview(path, image);
+    }
+
+    fn cached_preview(&self, path: &Path) -> Option<RgbaImage> {
+        self.cpu_tracker.borrow().get_preview(path).cloned()
+    }
+
+    fn navigate_direction(&self, is_next: bool) -> Option<NavigationTarget> {
+        // El borrow del listado se suelta al salir del bloque, antes de
+        // tocar los demás RefCell (nada de reentradas).
+        let target = {
+            let mut listing_opt = self.folder_listing.borrow_mut();
+            let listing = listing_opt.as_mut()?;
+            let moved = if is_next {
+                listing.next()
+            } else {
+                listing.previous()
+            };
+            if !moved {
+                return None;
+            }
+            let index = (*listing.current_index())?;
+            let file = listing.files().nth(index)?.clone();
+            NavigationTarget { index, file }
+        };
+        *self.current_index.borrow_mut() = Some(target.index);
+        Some(target)
+    }
+
+    fn select_path(&self, path: &Path) -> Option<NavigationTarget> {
+        let target = {
+            let mut listing_opt = self.folder_listing.borrow_mut();
+            let listing = listing_opt.as_mut()?;
+            let index = listing.files().position(|file| file.path() == path)?;
+            if !listing.select(index) {
+                return None;
+            }
+            NavigationTarget {
+                index,
+                file: listing.files().nth(index)?.clone(),
+            }
+        };
+        *self.current_index.borrow_mut() = Some(target.index);
+        Some(target)
+    }
+
+    fn manage_memory(&self, current_index: usize) {
+        // Foto de las rutas en orden de navegación, tomada con un borrow
+        // corto y ya soltado antes de bloquear los trackers.
+        let files = self.files_snapshot();
+        let distance = |path: &PathBuf| {
+            files
+                .iter()
+                .position(|file| file.path() == *path)
+                .map(|position| position.abs_diff(current_index))
+                .unwrap_or(usize::MAX)
+        };
+
+        {
+            let mut tracker = self.cpu_tracker.borrow_mut();
+            if tracker.current_usage() > tracker.budget.cpu_soft_limit() {
+                let mut paths: Vec<PathBuf> = tracker.previews.keys().cloned().collect();
+                paths.sort_by_key(|path| std::cmp::Reverse(distance(path)));
+                for path in paths {
+                    if tracker.current_usage() <= tracker.budget.cpu_soft_limit()
+                        && tracker.previews.len() <= tracker.budget.max_cpu_previews
+                    {
+                        break;
+                    }
+                    tracker.remove(&path);
+                }
+            }
+        }
+
+        {
+            let mut tracker = self.gpu_tracker.borrow_mut();
+            if tracker.current_usage() > tracker.budget.gpu_soft_limit() {
+                let mut paths: Vec<PathBuf> = tracker.loaded_paths.keys().cloned().collect();
+                paths.sort_by_key(|path| std::cmp::Reverse(distance(path)));
+                for path in paths {
+                    if tracker.current_usage() <= tracker.budget.gpu_soft_limit()
+                        && tracker.loaded_paths.len() <= tracker.budget.max_gpu_images
+                    {
+                        break;
+                    }
+                    tracker.remove_image(&path);
+                }
+            }
+        }
+    }
+}
+
+/// Índices a precargar desde `current` hacia afuera: anterior, siguiente,
+/// anterior-1, siguiente-1… hasta `max` (T10c, aplicado en T10e).
+fn preload_indices(current: usize, total: usize, max: usize) -> Vec<usize> {
+    let mut indices = Vec::new();
+    let mut offset = 1;
+    while indices.len() < max && (current >= offset || current + offset < total) {
+        if current >= offset {
+            indices.push(current - offset);
+        }
+        if current + offset < total {
+            indices.push(current + offset);
+        }
+        offset += 1;
+    }
+    indices.truncate(max);
+    indices
+}
+
+/// Maneja una navegación direccional (T10e): mueve el índice, muestra la
+/// preview cacheada si existe, carga la imagen destino y precarga las
+/// vecinas. Devuelve `false` si no hubo movimiento (extremo del listado).
+#[allow(clippy::too_many_arguments)]
+fn handle_direction_navigation(
+    state: &NavigationState,
+    loader: &BackgroundImageLoader,
+    preview_width: u32,
+    preview_height: u32,
+    hwnd: HWND,
+    sender: &mpsc::Sender<LoadMessage>,
+    is_next: bool,
+) -> bool {
+    let Some(target) = state.navigate_direction(is_next) else {
+        return false;
+    };
+
+    // RF-35: primer pintado inmediato desde la preview cacheada en memoria;
+    // la carga completa en segundo plano la sustituye al llegar. Si no hay
+    // preview en memoria, begin_load emite la suya desde la caché en disco.
+    if let Some(cached) = state.cached_preview(&target.file.path()) {
+        send_message(sender, hwnd, LoadMessage::Scaled(cached));
+    }
+
+    loader.begin_load(
+        &target.file,
+        preview_width,
+        preview_height,
+        hwnd,
+        sender.clone(),
+    );
+    state.remember_loaded(target.file.path());
+
+    let files = state.files_snapshot();
+    for idx in preload_indices(target.index, files.len(), 100) {
+        loader.begin_load_neighbor(
+            &files[idx],
+            preview_width,
+            preview_height,
+            hwnd,
+            sender.clone(),
+        );
+    }
+
+    state.manage_memory(target.index);
+    true
+}
+
 #[allow(dead_code)]
 pub struct Viewer {
     config: AppConfig,
     path: PathBuf,
     program: OsString,
 
-    // Estado de navegación (RF-30 a RF-36)
-    folder_listing: RefCell<Option<FolderListing>>, // Lista ordenada de la carpeta actual
-    current_index: RefCell<Option<usize>>,          // Índice de la imagen actual en el listado
+    // Estado de navegación (RF-30 a RF-36), compartido con el callback de ventana
+    navigation: Rc<NavigationState>,
 
     // Precargas RF-34: previews de vecinas
     previews: RefCell<HashMap<PathBuf, RgbaImage>>, // Previews precargadas
     thumbnails: RefCell<HashMap<PathBuf, RgbaImage>>, // Thumbnails precargados
 
-    // Control de memoria (T10d)
-    cpu_tracker: RefCell<CpuCacheTracker>,
-    gpu_tracker: RefCell<GpuCacheTracker>,
-    loaded_images: RefCell<Vec<PathBuf>>, // Rutas de imágenes completamente cargadas (orden LRU por navegación)
-    max_cached_images: usize,             // Límite de imágenes en memoria (legacy, usa trackers)
+    max_cached_images: usize, // Límite de imágenes en memoria (legacy, usa trackers)
 }
 
 impl Viewer {
@@ -238,19 +455,9 @@ impl Viewer {
             config,
             path,
             program,
-
-            // Estado de navegación (RF-30 a RF-36)
-            folder_listing: RefCell::new(None),
-            current_index: RefCell::new(None),
-
-            // Precargas RF-34: previews de vecinas
+            navigation: Rc::new(NavigationState::new(budget)),
             previews: RefCell::new(HashMap::new()),
             thumbnails: RefCell::new(HashMap::new()),
-
-            // Control de memoria (T10d)
-            cpu_tracker: RefCell::new(CpuCacheTracker::new(budget.clone())),
-            gpu_tracker: RefCell::new(GpuCacheTracker::new(budget)),
-            loaded_images: RefCell::new(Vec::new()), // Rutas de imágenes completamente cargadas (orden LRU por navegación)
             max_cached_images: 3, // Mantener: actual + vecinas inmediatas + 1 otra (legacy)
         }
     }
@@ -331,8 +538,8 @@ impl AppRunner for Viewer {
         let current_index = *listing.current_index();
 
         // Store folder listing and current index for navigation
-        *self.folder_listing.borrow_mut() = Some(listing);
-        *self.current_index.borrow_mut() = current_index;
+        let files: Vec<_> = listing.files().cloned().collect();
+        self.navigation.set_listing(listing);
 
         // Load image in background and send to UI thread
         background_loader.begin_load(
@@ -343,88 +550,37 @@ impl AppRunner for Viewer {
             image_sender.clone(),
         );
 
-        // T10b: Precarga de imagen completa de vecinas (siguiente/anterior)
-        // después de begin_load_neighbor, lanzar begin_load para la imagen
-        // completa de vecinas inmediatas y almacenar en loaded_images
-        // para control de memoria.
-        if let Some(listing) = self.folder_listing.borrow().as_ref() {
-            let files: Vec<_> = listing.files().cloned().collect();
-            let total = files.len();
+        // T10b: precarga de imagen completa de las vecinas inmediatas.
+        // T10c: precarga de previews en orden de navegación (prev, next,
+        // prev-1, next-1…) hasta 100 o toda la carpeta.
+        {
             let current = current_index.unwrap_or(0);
-
-            // Siguiente (RF-32)
-            if current + 1 < total {
-                let next_file = &files[current + 1];
-                // Precargar preview del vecino siguiente
-                background_loader.begin_load_neighbor(
-                    next_file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                // Precargar imagen completa del vecino siguiente
-                background_loader.begin_load(
-                    next_file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                self.loaded_images.borrow_mut().push(next_file.path());
-            }
-
-            // Anterior (RF-33)
-            if current > 0 {
-                let prev_file = &files[current - 1];
-                // Precargar preview del vecino anterior
-                background_loader.begin_load_neighbor(
-                    prev_file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                // Precargar imagen completa del vecino anterior
-                background_loader.begin_load(
-                    prev_file,
-                    preview_width,
-                    preview_height,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-                self.loaded_images.borrow_mut().push(prev_file.path());
-            }
-        }
-
-        // T10c: Precarga de previews en orden de navegación desde la imagen actual
-        // hacia afuera: prev, next, prev-1, next-1, prev-2, next-2...
-        // hasta precargar toda la carpeta o máximo 100 previews.
-        if let Some(listing) = self.folder_listing.borrow().as_ref() {
-            let files: Vec<_> = listing.files().cloned().collect();
             let total = files.len();
-            let current = current_index.unwrap_or(0);
-
-            // Generar índices en orden de navegación: prev, next, prev-1, next-1, ...
-            let mut indices = Vec::new();
-            let mut offset = 1;
-            while indices.len() < 100 && (current >= offset || current + offset < total) {
-                // Anterior (prev)
-                if current >= offset {
-                    indices.push(current - offset);
-                }
-                // Siguiente (next)
-                if current + offset < total {
-                    indices.push(current + offset);
-                }
-                offset += 1;
-            }
-
-            // Precargar previews en ese orden
-            for idx in indices {
-                let file = &files[idx];
+            for neighbor in [current.checked_sub(1), usize::checked_add(current, 1)]
+                .into_iter()
+                .flatten()
+                .filter(|&idx| idx < total)
+            {
+                let file = &files[neighbor];
                 background_loader.begin_load_neighbor(
                     file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                background_loader.begin_load(
+                    file,
+                    preview_width,
+                    preview_height,
+                    handle.hwnd(),
+                    image_sender.clone(),
+                );
+                self.navigation.remember_loaded(file.path());
+            }
+            for idx in preload_indices(current, total, 100) {
+                background_loader.begin_load_neighbor(
+                    &files[idx],
                     preview_width,
                     preview_height,
                     handle.hwnd(),
@@ -435,12 +591,15 @@ impl AppRunner for Viewer {
 
         // Set navigation callback: when a gallery thumbnail is clicked,
         // load that image in the background (gallery_current is updated
-        // by the window procedure in WM_LBUTTONUP).
+        // by the window procedure in WM_LBUTTONUP). T10e: also sync the
+        // listing index so a later arrow-key navigation continues from the
+        // clicked image.
         let background_loader_for_nav = BackgroundImageLoader::new(&self.config);
         let hwnd = handle.hwnd();
         let image_sender_for_nav = image_sender.clone();
+        let navigation_for_gallery = Rc::clone(&self.navigation);
         handle.set_navigate_callback(Box::new(move |path: PathBuf| {
-            // Re-create FileInfo from the clicked path to load it.
+            navigation_for_gallery.select_path(&path);
             if let Ok(file_info) = FileInfo::from_path(&path) {
                 background_loader_for_nav.begin_load(
                     &file_info,
@@ -452,26 +611,50 @@ impl AppRunner for Viewer {
             }
         }));
 
+        // T10e: directional navigation callback (keyboard left/right),
+        // registered on the original handle: its AppWindow is the instance
+        // the window procedure reads via GWLP_USERDATA.
+        let background_loader_for_dir = BackgroundImageLoader::new(&self.config);
+        let hwnd_for_dir = handle.hwnd();
+        let image_sender_for_dir = image_sender.clone();
+        let navigation_for_dir = Rc::clone(&self.navigation);
+        handle.set_navigate_direction_callback(Box::new(move |is_next: bool| {
+            handle_direction_navigation(
+                &navigation_for_dir,
+                &background_loader_for_dir,
+                preview_width,
+                preview_height,
+                hwnd_for_dir,
+                &image_sender_for_dir,
+                is_next,
+            );
+        }));
+
         // Load gallery thumbnails in background for all images in the folder
         // (spec 002 T15): 64x64 for the current image, 40x40 for neighbors.
-        if let Some(listing) = self.folder_listing.borrow().as_ref() {
-            let current_index = *listing.current_index();
-            for (index, file_info) in listing.files().collect::<Vec<_>>().into_iter().enumerate() {
-                let thumb_size = if Some(index) == current_index { 64 } else { 40 };
-                background_loader.begin_load_gallery_thumb(
-                    file_info,
-                    thumb_size,
-                    thumb_size,
-                    handle.hwnd(),
-                    image_sender.clone(),
-                );
-            }
+        for (index, file_info) in files.iter().enumerate() {
+            let thumb_size = if Some(index) == current_index { 64 } else { 40 };
+            background_loader.begin_load_gallery_thumb(
+                file_info,
+                thumb_size,
+                thumb_size,
+                handle.hwnd(),
+                image_sender.clone(),
+            );
         }
 
         // Run the message loop - UI is responsive immediately!
         handle.run()?;
 
         Ok(())
+    }
+}
+
+impl Viewer {
+    /// Gestiona la memoria de caché (CPU y GPU) evictando elementos más
+    /// lejanos del índice actual cuando se superan los umbrales suaves.
+    pub fn manage_memory(&self, current_index: usize) {
+        self.navigation.manage_memory(current_index);
     }
 }
 
@@ -518,5 +701,119 @@ mod tests {
         assert!(!existing_file_with_unsupported_extension(&PathBuf::from(
             r"C:\missing.gif"
         )));
+    }
+
+    // --- T10e: navegación direccional completa en Viewer::run ---
+
+    fn navigation_state_with_three_fake_images(
+        budget: MemoryBudget,
+    ) -> (tempfile::TempDir, Rc<NavigationState>) {
+        let temp_dir = tempfile::tempdir().unwrap();
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            std::fs::write(temp_dir.path().join(name), b"fake jpg").unwrap();
+        }
+        let listing = FolderListing::from_path(&temp_dir.path().join("a.jpg")).unwrap();
+        let state = Rc::new(NavigationState::new(budget));
+        state.set_listing(listing);
+        (temp_dir, state)
+    }
+
+    fn tiny_budget() -> MemoryBudget {
+        MemoryBudget {
+            cpu_limit_bytes: 100,
+            max_cpu_previews: 100,
+            max_cpu_thumbnails: 500,
+            gpu_limit_bytes: 100,
+            max_gpu_images: 20,
+            cpu_soft_threshold_pct: 80,
+            gpu_soft_threshold_pct: 80,
+        }
+    }
+
+    #[test]
+    fn navigation_next_updates_index_and_shows_cached_preview_first() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let files = state.files_snapshot();
+        state.store_preview(files[1].path(), RgbaImage::new(2, 2));
+
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+        let moved =
+            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+
+        assert!(moved);
+        assert_eq!(state.current_index(), Some(1));
+        // La preview cacheada se envía antes de lanzar la carga completa.
+        let first = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(matches!(first, LoadMessage::Scaled(_)));
+    }
+
+    #[test]
+    fn navigation_previous_at_first_image_keeps_current_and_loads_nothing() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        let moved =
+            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, false);
+
+        assert!(!moved);
+        assert_eq!(state.current_index(), Some(0));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn navigation_next_at_last_image_keeps_current() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let files = state.files_snapshot();
+        state.select_path(&files[2].path());
+        assert_eq!(state.current_index(), Some(2));
+
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, _receiver) = mpsc::channel();
+        let moved =
+            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+
+        assert!(!moved);
+        assert_eq!(state.current_index(), Some(2));
+    }
+
+    #[test]
+    fn select_path_syncs_index_for_later_directional_navigation() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let files = state.files_snapshot();
+
+        let target = state.select_path(&files[2].path()).unwrap();
+        assert_eq!(target.index, 2);
+        let back = state.navigate_direction(false).unwrap();
+        assert_eq!(back.index, 1);
+    }
+
+    #[test]
+    fn preload_indices_go_outward_from_current() {
+        assert_eq!(preload_indices(2, 6, 100), vec![1, 3, 0, 4, 5]);
+        assert_eq!(preload_indices(0, 3, 100), vec![1, 2]);
+        assert_eq!(preload_indices(1, 2, 100), vec![0]);
+        assert_eq!(preload_indices(2, 6, 2), vec![1, 3]);
+        assert_eq!(preload_indices(0, 0, 100), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn manage_memory_evicts_previews_over_soft_limit_without_panicking() {
+        let (_dir, state) = navigation_state_with_three_fake_images(tiny_budget());
+        let files = state.files_snapshot();
+        for file in &files {
+            state.store_preview(file.path(), RgbaImage::new(10, 10));
+        }
+
+        // No debe entrar en pánico por los RefCell aunque haya listado cargado.
+        state.manage_memory(1);
+
+        assert_eq!(state.cpu_tracker.borrow().preview_count(), 0);
     }
 }

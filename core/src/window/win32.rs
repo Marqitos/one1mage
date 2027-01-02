@@ -23,15 +23,17 @@ use windows::{
         UI::{
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+            Input::KeyboardAndMouse::{
+                TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_LEFT, VK_RIGHT,
+            },
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
                 GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HCURSOR, HTCLIENT, PostMessageW,
                 RegisterClassW, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
                 SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_DESTROY,
-                WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE,
-                WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_USER,
-                WNDCLASSW, WS_OVERLAPPEDWINDOW,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
+                WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -71,6 +73,8 @@ pub struct AppWindow {
     pub navigate_receiver: Option<std::sync::mpsc::Receiver<PathBuf>>,
     /// Callback to navigate to a different image (set by Viewer::run).
     pub navigate_callback: Option<Box<dyn FnMut(PathBuf)>>,
+    /// Callback for directional navigation (next/previous) via keyboard.
+    pub navigate_direction_callback: Option<Box<dyn FnMut(bool)>>, // true = next, false = previous
 }
 
 impl AppWindow {
@@ -188,6 +192,7 @@ pub fn create_window(
             navigate_sender,
             navigate_receiver,
             navigate_callback: None,
+            navigate_direction_callback: None,
             gallery_height_px: config.gallery_height_px,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
@@ -515,6 +520,23 @@ unsafe extern "system" fn window_proc(
                 }
                 LRESULT(0)
             }
+            WM_KEYDOWN => {
+                let state = &mut *state_ptr;
+                let vk = wparam.0 as i32;
+                if vk == VK_LEFT.0 as i32 {
+                    if let Some(callback) = &mut state.navigate_direction_callback {
+                        callback(false); // previous
+                    }
+                    LRESULT(0)
+                } else if vk == VK_RIGHT.0 as i32 {
+                    if let Some(callback) = &mut state.navigate_direction_callback {
+                        callback(true); // next
+                    }
+                    LRESULT(0)
+                } else {
+                    DefWindowProcW(hwnd, message, wparam, lparam)
+                }
+            }
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
@@ -563,6 +585,7 @@ mod tests {
             navigate_sender: None,
             navigate_receiver: None,
             navigate_callback: None,
+            navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             gallery_current: None,
             gallery_height_px: WindowConfig::default().gallery_height_px,

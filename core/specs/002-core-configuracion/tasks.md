@@ -167,7 +167,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-27, RF-28)
   Hecho cuando: test de control de memoria en verde.
 
-- [ ] T10e. **PLAN**: Manejo de navegación en `Viewer::run`: al recibir
+- [x] T10e. **PLAN**: Manejo de navegación en `Viewer::run`: al recibir
   `navigate_receiver` (next/previous/gallery click), actualizar
   `current_index`, mostrar preview cacheada si existe (`previews`),
   sino cargar normal; lanzar nuevas precargas para nuevas vecinas.

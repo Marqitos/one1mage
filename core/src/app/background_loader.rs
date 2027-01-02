@@ -45,7 +45,11 @@ fn read_file_prefix(file_info: &FileInfo) -> io::Result<(File, Vec<u8>, usize)> 
     Ok((file, prefix[..prefix_len].to_vec(), prefix_len))
 }
 
-fn send_message(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, message: LoadMessage) -> bool {
+pub(crate) fn send_message(
+    sender: &mpsc::Sender<LoadMessage>,
+    hwnd: HWND,
+    message: LoadMessage,
+) -> bool {
     if sender.send(message).is_err() {
         return false;
     }

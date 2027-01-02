@@ -447,6 +447,18 @@ impl FolderListing {
         }
     }
 
+    /// Selecciona directamente el índice `index` (p. ej. desde la galería).
+    ///
+    /// Retorna `true` si el índice estaba dentro del listado.
+    pub fn select(&mut self, index: usize) -> bool {
+        if index < self.files.len() {
+            self.current_index = Some(index);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Obtiene un iterador sobre los archivos de imagen en el listado.
     pub fn files(&self) -> Iter<'_, FileInfo> {
         self.files.iter()
@@ -946,7 +958,7 @@ mod tests {
         assert!(listing.previous());
         assert_eq!(*listing.current_index(), Some(0));
         assert_eq!(
-            listing.files().nth(0).unwrap().name(),
+            listing.files().next().unwrap().name(),
             OsString::from("a.jpg")
         );
     }
