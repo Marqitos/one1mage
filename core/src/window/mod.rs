@@ -108,6 +108,17 @@ impl Window {
         self.app_window.navigate_direction_callback = Some(callback);
     }
 
+    /// Mark the path currently shown as the gallery's current image.
+    pub fn set_gallery_current(&mut self, path: PathBuf) {
+        self.app_window.set_gallery_current(path);
+    }
+
+    /// Fix the navigation (`FolderListing`) order used to draw and hit-test
+    /// the gallery thumbnails.
+    pub fn set_gallery_order(&mut self, order: Vec<PathBuf>) {
+        self.app_window.set_gallery_order(order);
+    }
+
     /// Display an image in the window
     pub fn display_image(&mut self, image: image::RgbaImage) -> Result<()> {
         // Update the renderer with the new image
@@ -196,7 +207,9 @@ mod tests {
             navigate_callback: None,
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
             gallery_height_px: WindowConfig::default().gallery_height_px,
         }
     }

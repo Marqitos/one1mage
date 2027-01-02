@@ -14,7 +14,7 @@ use crate::window::{cursor, hit_test};
 use image::RgbaImage;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -65,8 +65,14 @@ pub struct AppWindow {
     pub gallery_height_px: i32,
     /// Miniaturas de la galería: ruta del archivo -> imagen RGBA (40x40 o 64x64).
     pub gallery_thumbnails: HashMap<PathBuf, RgbaImage>,
+    /// Previews escaladas recibidas por ruta (incluidas las de vecinas
+    /// precargadas, que no se pintan en el centro).
+    pub previews: HashMap<PathBuf, image::RgbaImage>,
     /// Ruta de la imagen actual en la galería (para distinguirla visualmente).
     pub gallery_current: Option<PathBuf>,
+    /// Orden de navegación de la carpeta (RF-49): las miniaturas se
+    /// dibujan y se pulsan en este orden, no en el del HashMap.
+    pub gallery_order: Vec<PathBuf>,
     /// Channel sender for navigation requests (gallery thumbnail click).
     pub navigate_sender: Option<std::sync::mpsc::Sender<PathBuf>>,
     /// Channel receiver for navigation requests (gallery thumbnail click).
@@ -108,6 +114,82 @@ impl AppWindow {
         Ok(())
     }
 
+    /// Marca `path` como imagen actual de la galería y refresca el strip.
+    pub fn set_gallery_current(&mut self, path: PathBuf) {
+        self.gallery_current = Some(path);
+        self.sync_gallery_to_renderer();
+    }
+
+    /// Fija el orden de navegación (`FolderListing`) con el que se dibujan
+    /// y se pulsan las miniaturas.
+    pub fn set_gallery_order(&mut self, order: Vec<PathBuf>) {
+        self.gallery_order = order;
+        self.sync_gallery_to_renderer();
+    }
+
+    /// Pasa las miniaturas, ya ordenadas, y la imagen actual al renderer.
+    fn sync_gallery_to_renderer(&mut self) {
+        let thumbnails = ordered_gallery_thumbnails(self);
+        let current = self.gallery_current.clone();
+        let result = match self.renderer.as_mut() {
+            Some(renderer) => renderer.set_gallery_thumbnails(&thumbnails, current.as_ref()),
+            None => Ok(()),
+        };
+        if let Err(error) = result {
+            self.record_failure(error);
+        }
+    }
+
+    /// ¿Debe pintarse en el centro la imagen de `path`? Si aún no hay
+    /// imagen actual fijada, la primera que llega pasa a serlo; a partir
+    /// de ahí solo se acepta la ruta de `gallery_current`.
+    pub(crate) fn accepts_image(&mut self, path: &Path) -> bool {
+        match &self.gallery_current {
+            None => {
+                self.gallery_current = Some(path.to_path_buf());
+                true
+            }
+            Some(current) => current == path,
+        }
+    }
+
+    /// Aplica un mensaje del loader. Las previews de vecinas precargadas
+    /// se guardan en `previews` sin pintarse; el centro solo cambia con
+    /// la imagen actual (incluidos sus `Complete`/`InvalidFormat`).
+    pub fn handle_load_message(&mut self, message: LoadMessage) {
+        match message {
+            LoadMessage::Scaled(image, path) => {
+                self.previews.insert(path.clone(), image.clone());
+                if self.accepts_image(&path)
+                    && let Err(error) = self.update_image(image)
+                {
+                    self.record_failure(error);
+                }
+            }
+            LoadMessage::Complete(image, path) => {
+                if self.accepts_image(&path)
+                    && let Err(error) = self.update_image(image)
+                {
+                    self.record_failure(error);
+                }
+            }
+            LoadMessage::GalleryCurrent(path) => {
+                self.set_gallery_current(path);
+            }
+            LoadMessage::GalleryThumb(image, path) => {
+                self.gallery_thumbnails.insert(path, image);
+                self.sync_gallery_to_renderer();
+            }
+            LoadMessage::InvalidFormat(path) => {
+                if self.accepts_image(&path)
+                    && let Err(error) = self.show_invalid_format()
+                {
+                    self.record_failure(error);
+                }
+            }
+        }
+    }
+
     /// Update the displayed image
     pub fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
         if let Some(renderer) = self.renderer.as_mut() {
@@ -146,6 +228,29 @@ impl AppWindow {
         }
         post_quit_message(1);
     }
+}
+
+/// Miniaturas en el orden fijado por `gallery_order` (RF-49); las que no
+/// estén en la lista van al final ordenadas por ruta.
+pub(crate) fn ordered_gallery_thumbnails(state: &AppWindow) -> Vec<(PathBuf, image::RgbaImage)> {
+    let mut thumbnails: Vec<(PathBuf, image::RgbaImage)> = state
+        .gallery_thumbnails
+        .iter()
+        .map(|(path, image)| (path.clone(), image.clone()))
+        .collect();
+    thumbnails.sort_by(|a, b| {
+        let position = |path: &PathBuf| {
+            state
+                .gallery_order
+                .iter()
+                .position(|ordered| ordered == path)
+                .unwrap_or(usize::MAX)
+        };
+        position(&a.0)
+            .cmp(&position(&b.0))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    thumbnails
 }
 
 /// Create window class and window, return HWND and AppWindow
@@ -195,7 +300,9 @@ pub fn create_window(
             navigate_direction_callback: None,
             gallery_height_px: config.gallery_height_px,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
         });
         let state_ptr = (&mut *state as *mut AppWindow).cast::<c_void>();
         let window_title = HSTRING::from(&config.title);
@@ -359,39 +466,12 @@ unsafe extern "system" fn window_proc(
         match message {
             WM_IMAGE_LOADED => {
                 let state = &mut *state_ptr;
-                if let Some(receiver) = state.image_receiver.as_ref()
-                    && let Ok(message) = receiver.try_recv()
-                {
-                    match message {
-                        LoadMessage::Scaled(image) | LoadMessage::Complete(image) => {
-                            if let Some(renderer) = state.renderer.as_mut()
-                                && let Err(error) = renderer.update_image(image)
-                            {
-                                state.record_failure(error);
-                            }
-                        }
-                        LoadMessage::GalleryThumb(image, path) => {
-                            state.gallery_thumbnails.insert(path, image);
-                            if let Some(renderer) = state.renderer.as_mut() {
-                                let thumbnails: Vec<(std::path::PathBuf, image::RgbaImage)> = state
-                                    .gallery_thumbnails
-                                    .iter()
-                                    .map(|(p, i)| (p.clone(), i.clone()))
-                                    .collect();
-                                let current = state.gallery_current.as_ref();
-                                if let Err(error) =
-                                    renderer.set_gallery_thumbnails(&thumbnails, current)
-                                {
-                                    state.record_failure(error);
-                                }
-                            }
-                        }
-                        LoadMessage::InvalidFormat => {
-                            if let Err(error) = state.show_invalid_format() {
-                                state.record_failure(error);
-                            }
-                        }
-                    }
+                let message = state
+                    .image_receiver
+                    .as_ref()
+                    .and_then(|receiver| receiver.try_recv().ok());
+                if let Some(message) = message {
+                    state.handle_load_message(message);
                 }
                 LRESULT(0)
             }
@@ -491,18 +571,7 @@ unsafe extern "system" fn window_proc(
                     LRESULT(0)
                 } else if let Some(clicked_path) = gallery_click_path(hwnd, &*state_ptr, lparam) {
                     let state = &mut *state_ptr;
-                    state.gallery_current = Some(clicked_path.clone());
-                    if let Some(renderer) = state.renderer.as_mut() {
-                        let thumbnails: Vec<(std::path::PathBuf, image::RgbaImage)> = state
-                            .gallery_thumbnails
-                            .iter()
-                            .map(|(p, i)| (p.clone(), i.clone()))
-                            .collect();
-                        let current = state.gallery_current.as_ref();
-                        if let Err(error) = renderer.set_gallery_thumbnails(&thumbnails, current) {
-                            state.record_failure(error);
-                        }
-                    }
+                    state.set_gallery_current(clicked_path.clone());
                     if let Some(callback) = &mut state.navigate_callback {
                         callback(clicked_path);
                     }
@@ -587,7 +656,9 @@ mod tests {
             navigate_callback: None,
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
             gallery_height_px: WindowConfig::default().gallery_height_px,
         }
     }
@@ -629,6 +700,115 @@ mod tests {
         let (width, height) = state.image_area_px(hwnd.hwnd()).unwrap();
         assert_eq!(width, client_width);
         assert_eq!(height, client_height);
+    }
+
+    #[test]
+    fn ordered_gallery_thumbnails_follow_gallery_order() {
+        let mut state = app_window();
+        let paths: Vec<PathBuf> = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        for path in &paths {
+            state
+                .gallery_thumbnails
+                .insert(path.clone(), image::RgbaImage::new(1, 1));
+        }
+        state.gallery_order = vec![paths[2].clone(), paths[1].clone(), paths[0].clone()];
+
+        let ordered = ordered_gallery_thumbnails(&state);
+        let ordered_paths: Vec<&PathBuf> = ordered.iter().map(|(path, _)| path).collect();
+        assert_eq!(
+            ordered_paths,
+            vec![&paths[2], &paths[1], &paths[0]],
+            "la galería debe dibujarse en el orden de navegación (RF-49)"
+        );
+    }
+
+    #[test]
+    fn set_gallery_current_marks_the_current_image() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+
+        state.set_gallery_current(current.clone());
+
+        assert_eq!(state.gallery_current, Some(current));
+    }
+
+    #[test]
+    fn gallery_click_follows_the_navigation_order_not_alphabetical_order() {
+        let window = create_test_window_with_size(1000, 800);
+        let mut state = app_window();
+        let paths: Vec<PathBuf> = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        for path in &paths {
+            state
+                .gallery_thumbnails
+                .insert(path.clone(), image::RgbaImage::new(1, 1));
+        }
+        // Orden del FolderListing (no alfabético): c, b, a.
+        state.gallery_order = vec![paths[2].clone(), paths[1].clone(), paths[0].clone()];
+
+        // Sin imagen actual: 3 miniaturas de 40 DIPs + 2 espacios de 8 = 136;
+        // empiezan en x=432. El primer hueco (432..472, y=740) es c.jpg.
+        let clicked = crate::window::hit_test::gallery_click_path(
+            window.hwnd(),
+            &state,
+            LPARAM(((740isize) << 16) | 450),
+        );
+        assert_eq!(clicked, Some(paths[2].clone()));
+    }
+
+    #[test]
+    fn neighbor_preview_is_cached_without_becoming_the_current_image() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        let neighbor = PathBuf::from("a.jpg");
+        state.set_gallery_current(current.clone());
+
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(2, 2),
+            neighbor.clone(),
+        ));
+
+        // La preview vecina queda guardada para el primer pintado al
+        // navegar, pero no se acepta como imagen del centro.
+        assert!(state.previews.contains_key(&neighbor));
+        assert_eq!(state.gallery_current, Some(current.clone()));
+        assert!(!state.accepts_image(&neighbor));
+        assert!(state.accepts_image(&current));
+    }
+
+    #[test]
+    fn stale_complete_from_previous_navigation_is_not_accepted() {
+        let mut state = app_window();
+        state.set_gallery_current(PathBuf::from("b.jpg"));
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(2, 2),
+            PathBuf::from("a.jpg"),
+        ));
+
+        // Un Complete obsoleto no se guarda como preview ni se acepta.
+        assert!(!state.previews.contains_key(&PathBuf::from("a.jpg")));
+        assert!(!state.accepts_image(&PathBuf::from("a.jpg")));
+    }
+
+    #[test]
+    fn current_image_scaled_preview_is_accepted_and_cached() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(2, 2),
+            current.clone(),
+        ));
+
+        assert!(state.previews.contains_key(&current));
+        assert!(state.accepts_image(&current));
     }
 
     #[test]

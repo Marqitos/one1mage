@@ -97,6 +97,16 @@ impl DisplayHandle {
         self.window.set_navigate_direction_callback(callback);
     }
 
+    /// Mark the path currently shown as the gallery's current image.
+    pub fn set_gallery_current(&mut self, path: PathBuf) {
+        self.window.set_gallery_current(path);
+    }
+
+    /// Fix the navigation (`FolderListing`) order for the gallery.
+    pub fn set_gallery_order(&mut self, order: Vec<PathBuf>) {
+        self.window.set_gallery_order(order);
+    }
+
     /// Send image from background thread (posts WM_IMAGE_LOADED message)
     pub fn send_image(&self, message: LoadMessage) -> Result<()> {
         if let Some(sender) = &self.image_sender {
@@ -671,7 +681,9 @@ mod tests {
             navigate_callback: None,
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
             gallery_height_px: WindowConfig::default().gallery_height_px,
         };
         let window = Window::test_window(HWND::default(), app_window, WindowConfig::default());
@@ -688,21 +700,28 @@ mod tests {
         handle.set_image(RgbaImage::new(2, 2)).unwrap();
         assert_eq!(updates.load(Ordering::Relaxed), 1);
         handle
-            .send_image(LoadMessage::Complete(RgbaImage::new(3, 3)))
+            .send_image(LoadMessage::Complete(
+                RgbaImage::new(3, 3),
+                PathBuf::from("test.jpg"),
+            ))
             .unwrap();
         let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
         match received {
-            LoadMessage::Complete(image) => assert_eq!(image.dimensions(), (3, 3)),
-            LoadMessage::Scaled(_)
+            LoadMessage::Complete(image, _) => assert_eq!(image.dimensions(), (3, 3)),
+            LoadMessage::Scaled(..)
             | LoadMessage::GalleryThumb(_, _)
-            | LoadMessage::InvalidFormat => {
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba la imagen completa")
             }
         }
         drop(receiver);
         assert!(
             handle
-                .send_image(LoadMessage::Complete(RgbaImage::new(4, 4)))
+                .send_image(LoadMessage::Complete(
+                    RgbaImage::new(4, 4),
+                    PathBuf::from("test.jpg")
+                ))
                 .is_err()
         );
     }

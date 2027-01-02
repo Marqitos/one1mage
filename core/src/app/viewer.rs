@@ -390,11 +390,22 @@ fn handle_direction_navigation(
         return false;
     };
 
+    // RF-51: la galería destaca ya la nueva imagen actual.
+    send_message(
+        sender,
+        hwnd,
+        LoadMessage::GalleryCurrent(target.file.path()),
+    );
+
     // RF-35: primer pintado inmediato desde la preview cacheada en memoria;
     // la carga completa en segundo plano la sustituye al llegar. Si no hay
     // preview en memoria, begin_load emite la suya desde la caché en disco.
     if let Some(cached) = state.cached_preview(&target.file.path()) {
-        send_message(sender, hwnd, LoadMessage::Scaled(cached));
+        send_message(
+            sender,
+            hwnd,
+            LoadMessage::Scaled(cached, target.file.path()),
+        );
     }
 
     loader.begin_load(
@@ -541,6 +552,11 @@ impl AppRunner for Viewer {
         let files: Vec<_> = listing.files().cloned().collect();
         self.navigation.set_listing(listing);
 
+        // T15b: la galería se dibuja y se pulsa en el orden del
+        // FolderListing, destacando la imagen inicial como actual.
+        handle.set_gallery_order(files.iter().map(|file| file.path()).collect());
+        handle.set_gallery_current(file_info.path());
+
         // Load image in background and send to UI thread
         background_loader.begin_load(
             &file_info,
@@ -631,13 +647,15 @@ impl AppRunner for Viewer {
         }));
 
         // Load gallery thumbnails in background for all images in the folder
-        // (spec 002 T15): 64x64 for the current image, 40x40 for neighbors.
-        for (index, file_info) in files.iter().enumerate() {
-            let thumb_size = if Some(index) == current_index { 64 } else { 40 };
+        // (spec 002 T15): every thumbnail is requested at 64x64, including
+        // neighbors — the renderer draws them smaller, but whichever image
+        // becomes current is then highlighted at 64 DIP from a 64px source
+        // instead of an upscaled 40px one.
+        for file_info in files.iter() {
             background_loader.begin_load_gallery_thumb(
                 file_info,
-                thumb_size,
-                thumb_size,
+                64,
+                64,
                 handle.hwnd(),
                 image_sender.clone(),
             );
@@ -744,11 +762,39 @@ mod tests {
 
         assert!(moved);
         assert_eq!(state.current_index(), Some(1));
-        // La preview cacheada se envía antes de lanzar la carga completa.
+        // La galería se entera de la nueva actual y la preview cacheada se
+        // envía antes de lanzar la carga completa.
         let first = receiver
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        assert!(matches!(first, LoadMessage::Scaled(_)));
+        assert!(matches!(&first, LoadMessage::GalleryCurrent(path) if *path == files[1].path()));
+        let second = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(matches!(second, LoadMessage::Scaled(..)));
+    }
+
+    #[test]
+    fn directional_navigation_tells_gallery_the_new_current_image() {
+        let (_dir, state) = navigation_state_with_three_fake_images(MemoryBudget::calculate());
+        let files = state.files_snapshot();
+        let config = AppConfig::new(false, "en".to_string(), LevelFilter::Off);
+        let loader = BackgroundImageLoader::new(&config);
+        let (sender, receiver) = mpsc::channel();
+
+        let moved =
+            handle_direction_navigation(&state, &loader, 200, 200, HWND::default(), &sender, true);
+
+        assert!(moved);
+        // Primer mensaje: la galería debe destacar la nueva imagen actual
+        // antes de que llegue la carga completa (RF-51).
+        let first = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            matches!(&first, LoadMessage::GalleryCurrent(path) if *path == files[1].path()),
+            "se esperaba GalleryCurrent de la segunda imagen, llegó otro mensaje"
+        );
     }
 
     #[test]

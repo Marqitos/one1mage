@@ -226,7 +226,7 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   → navegación implementado (navigate_callback conectado en Viewer::run,
   gallery_current actualizado en WM_LBUTTONUP, renderer re-renderizado).
 
-- [ ] T15b. **PLAN**: Integración completa de galería en `Viewer::run`:
+- [x] T15b. **PLAN**: Integración completa de galería en `Viewer::run`:
   - Al recibir `LoadMessage::GalleryThumb`, almacenar en `thumbnails`.
   - Renderizado ya implementado en `Direct2DRenderer::draw_gallery_strip`.
   - Clic en miniatura ya navega via `navigate_callback`.

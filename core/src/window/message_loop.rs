@@ -85,7 +85,9 @@ mod tests {
             navigate_callback: None,
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
             gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,
         };
 

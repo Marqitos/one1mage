@@ -130,9 +130,19 @@ pub fn gallery_click_path(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> Opti
         return None;
     }
 
-    // Build ordered list of thumbnails (same order as renderer)
+    // Build ordered list of thumbnails (same order as renderer: the
+    // FolderListing navigation order fixed in `gallery_order`)
     let mut thumbnails: Vec<(&PathBuf, &RgbaImage)> = state.gallery_thumbnails.iter().collect();
-    thumbnails.sort_by(|a, b| a.0.cmp(b.0));
+    thumbnails.sort_by(|a, b| {
+        let position = |path: &PathBuf| {
+            state
+                .gallery_order
+                .iter()
+                .position(|ordered| ordered == path)
+                .unwrap_or(usize::MAX)
+        };
+        position(a.0).cmp(&position(b.0)).then_with(|| a.0.cmp(b.0))
+    });
 
     let current_index = state
         .gallery_current
@@ -247,7 +257,9 @@ mod tests {
             navigate_callback: None,
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
+            previews: HashMap::new(),
             gallery_current: None,
+            gallery_order: Vec::new(),
             gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,
         }
     }

@@ -23,10 +23,18 @@ const PREFIX_LEN: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub enum LoadMessage {
-    Scaled(RgbaImage),
-    Complete(RgbaImage),
+    /// Preview escalada de la imagen de `PathBuf`. La ventana solo la
+    /// pinta en el centro si es la imagen actual; si es de una vecina
+    /// precargada, la guarda en su caché de previews sin pintarla.
+    Scaled(RgbaImage, PathBuf),
+    /// Imagen completa decodificada de la imagen de `PathBuf`.
+    Complete(RgbaImage, PathBuf),
     GalleryThumb(RgbaImage, PathBuf),
-    InvalidFormat,
+    /// La imagen actual cambió (navegación): la ventana debe destacar su
+    /// miniatura en la galería (T15b, RF-51).
+    GalleryCurrent(PathBuf),
+    /// La imagen de `PathBuf` no pudo cargarse/decodificarse.
+    InvalidFormat(PathBuf),
 }
 
 fn read_file_prefix(file_info: &FileInfo) -> io::Result<(File, Vec<u8>, usize)> {
@@ -60,8 +68,8 @@ pub(crate) fn send_message(
     true
 }
 
-fn invalid_format(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND) {
-    send_message(sender, hwnd, LoadMessage::InvalidFormat);
+fn invalid_format(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, path: PathBuf) {
+    send_message(sender, hwnd, LoadMessage::InvalidFormat(path));
 }
 
 /// Service for loading images in background thread
@@ -107,7 +115,7 @@ impl BackgroundImageLoader {
                 Ok(result) => result,
                 Err(error) => {
                     warn!("no se pudo leer '{}': {error}", path_display);
-                    invalid_format(&sender, hwnd);
+                    invalid_format(&sender, hwnd, file_info.path());
                     return;
                 }
             };
@@ -144,7 +152,7 @@ impl BackgroundImageLoader {
                         "Preview cacheada enviada como primer pintado para '{}'",
                         path_display
                     );
-                    if !send_message(&sender, hwnd, LoadMessage::Scaled(image)) {
+                    if !send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path())) {
                         return;
                     }
                     sent_first_paint = true;
@@ -159,7 +167,7 @@ impl BackgroundImageLoader {
                 if let Some(thumb) =
                     crate::storage::request_windows_thumbnail(&file_info.path(), 256)
                     && let Some(image) = thumb.to_rgba_image()
-                    && !send_message(&sender, hwnd, LoadMessage::Scaled(image))
+                    && !send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path()))
                 {
                     return;
                 }
@@ -169,7 +177,7 @@ impl BackgroundImageLoader {
             let mut bytes = prefix;
             if let Err(error) = file.read_to_end(&mut bytes) {
                 warn!("no se pudo leer '{}': {error}", path_display);
-                invalid_format(&sender, hwnd);
+                invalid_format(&sender, hwnd, file_info.path());
                 return;
             }
             info!(
@@ -191,7 +199,7 @@ impl BackgroundImageLoader {
                         path_display
                     );
                     let _ = hash_thread.join();
-                    invalid_format(&sender, hwnd);
+                    invalid_format(&sender, hwnd, file_info.path());
                     return;
                 }
             };
@@ -199,7 +207,7 @@ impl BackgroundImageLoader {
                 "Vista previa escalada decodificada en {:?}",
                 decode_scaled_start.elapsed()
             );
-            if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled)) {
+            if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled, file_info.path())) {
                 let _ = hash_thread.join();
                 return;
             }
@@ -210,7 +218,7 @@ impl BackgroundImageLoader {
                 Err(error) => {
                     warn!("no se pudo decodificar '{}': {error}", path_display);
                     let _ = hash_thread.join();
-                    invalid_format(&sender, hwnd);
+                    invalid_format(&sender, hwnd, file_info.path());
                     return;
                 }
             };
@@ -221,7 +229,7 @@ impl BackgroundImageLoader {
             let full_hash = match hash_thread.join() {
                 Ok(hash) => hash,
                 Err(_) => {
-                    invalid_format(&sender, hwnd);
+                    invalid_format(&sender, hwnd, file_info.path());
                     return;
                 }
             };
@@ -244,7 +252,11 @@ impl BackgroundImageLoader {
             }
 
             let complete_for_preview = complete.clone();
-            send_message(&sender, hwnd, LoadMessage::Complete(complete));
+            send_message(
+                &sender,
+                hwnd,
+                LoadMessage::Complete(complete, file_info.path()),
+            );
 
             // Generation after verification (spec 001 RF-27/RF-29): the
             // complete image is already visible, so this never delays it.
@@ -363,7 +375,8 @@ impl BackgroundImageLoader {
                         "Preview cacheada enviada como precarga de vecino para '{}'",
                         path_display
                     );
-                    let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image));
+                    let _ =
+                        send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path()));
                     return;
                 }
             }
@@ -372,7 +385,7 @@ impl BackgroundImageLoader {
             if let Some(thumb) = crate::storage::request_windows_thumbnail(&file_info.path(), 256)
                 && let Some(image) = thumb.to_rgba_image()
             {
-                let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image));
+                let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path()));
                 return;
             }
 
@@ -404,14 +417,15 @@ impl BackgroundImageLoader {
                 "Vista previa escalada del vecino decodificada en {:?}",
                 decode_scaled_start.elapsed()
             );
-            let _ = send_message(&sender, hwnd, LoadMessage::Scaled(scaled));
+            let _ = send_message(&sender, hwnd, LoadMessage::Scaled(scaled, file_info.path()));
 
             info!("Precarga de vecino completada para '{}'", path_display);
         });
     }
 
-    /// Carga una miniatura de galería (64x64 para la imagen actual, 40x40 para vecinas)
-    /// en segundo plano, sin enviar la imagen completa.
+    /// Carga una miniatura de galería en segundo plano, sin enviar la
+    /// imagen completa. Se pide siempre a 64x64: el renderer dibuja las
+    /// vecinas a 40 DIP, pero cualquiera puede pasar a destacarse a 64 DIP.
     ///
     /// Se usa para la tira de galería inferior (spec 002 T15). Si existe una
     /// miniatura cacheada válida se envía directamente; si no, se decodifica
@@ -569,10 +583,11 @@ mod tests {
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         let scaled = match message {
-            LoadMessage::Scaled(image) => image,
-            LoadMessage::Complete(_)
+            LoadMessage::Scaled(image, _) => image,
+            LoadMessage::Complete(..)
             | LoadMessage::GalleryThumb(_, _)
-            | LoadMessage::InvalidFormat => {
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba la vista previa escalada")
             }
         };
@@ -584,13 +599,15 @@ mod tests {
         loop {
             let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
             match message {
-                LoadMessage::Complete(image) => {
+                LoadMessage::Complete(image, _) => {
                     assert!(image.width() > 0);
                     assert!(image.height() > 0);
                     break;
                 }
-                LoadMessage::Scaled(_) | LoadMessage::GalleryThumb(_, _) => continue,
-                LoadMessage::InvalidFormat => panic!("se esperaba la imagen completa"),
+                LoadMessage::Scaled(..)
+                | LoadMessage::GalleryThumb(_, _)
+                | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba la imagen completa"),
             }
         }
     }
@@ -613,7 +630,7 @@ mod tests {
         loader.begin_load(&file_info, 200, 200, HWND::default(), sender);
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(matches!(message, LoadMessage::InvalidFormat));
+        assert!(matches!(message, LoadMessage::InvalidFormat(_)));
     }
 
     fn fixture_info() -> (PathBuf, ImageInfo) {
@@ -697,7 +714,7 @@ mod tests {
 
         let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match first {
-            LoadMessage::Scaled(image) => {
+            LoadMessage::Scaled(image, _) => {
                 assert_eq!(image.dimensions(), (200, 132));
                 assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
             }
@@ -706,7 +723,7 @@ mod tests {
 
         let mut saw_complete = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
-            if matches!(message, LoadMessage::Complete(_)) {
+            if matches!(message, LoadMessage::Complete(..)) {
                 saw_complete = true;
                 break;
             }
@@ -733,20 +750,20 @@ mod tests {
 
         let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match &first {
-            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
+            LoadMessage::Scaled(image, _) => assert_eq!(image.dimensions(), (200, 132)),
             _ => panic!("se esperaba la preview cacheada del candidato"),
         }
 
         let second = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match second {
-            LoadMessage::Scaled(image) => {
+            LoadMessage::Scaled(image, _) => {
                 assert_ne!(image.dimensions(), (200, 200));
             }
             _ => panic!("se esperaba la imagen escalada real tras el mismatch"),
         }
 
         let third = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(matches!(third, LoadMessage::Complete(_)));
+        assert!(matches!(third, LoadMessage::Complete(..)));
     }
 
     #[test]
@@ -763,7 +780,7 @@ mod tests {
 
         let first = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match first {
-            LoadMessage::Scaled(image) => assert_eq!(image.dimensions(), (200, 132)),
+            LoadMessage::Scaled(image, _) => assert_eq!(image.dimensions(), (200, 132)),
             _ => panic!("se esperaba la preview real con proporción preservada"),
         }
     }
@@ -793,17 +810,17 @@ mod tests {
         let mut saw_complete = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
-                LoadMessage::Scaled(image) => {
+                LoadMessage::Scaled(image, _) => {
                     if image.dimensions() == (200, 132) {
                         saw_valid_scaled = true;
                     }
                 }
-                LoadMessage::Complete(_) => {
+                LoadMessage::Complete(..) => {
                     saw_complete = true;
                     break;
                 }
-                LoadMessage::GalleryThumb(_, _) => continue,
-                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+                LoadMessage::GalleryThumb(_, _) | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba una imagen válida"),
             }
         }
         assert!(
@@ -839,13 +856,13 @@ mod tests {
         let mut saw_complete = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
-                LoadMessage::Complete(_) => {
+                LoadMessage::Complete(..) => {
                     saw_complete = true;
                     break;
                 }
-                LoadMessage::GalleryThumb(_, _) => continue,
-                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
-                LoadMessage::Scaled(_) => continue,
+                LoadMessage::GalleryThumb(_, _) | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba una imagen válida"),
+                LoadMessage::Scaled(..) => continue,
             }
         }
         assert!(
@@ -879,13 +896,13 @@ mod tests {
         let mut saw_complete = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
-                LoadMessage::Complete(_) => {
+                LoadMessage::Complete(..) => {
                     saw_complete = true;
                     break;
                 }
-                LoadMessage::GalleryThumb(_, _) => continue,
-                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
-                LoadMessage::Scaled(_) => continue,
+                LoadMessage::GalleryThumb(_, _) | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba una imagen válida"),
+                LoadMessage::Scaled(..) => continue,
             }
         }
         assert!(
@@ -911,7 +928,7 @@ mod tests {
 
         let mut saw_complete = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
-            if matches!(message, LoadMessage::Complete(_)) {
+            if matches!(message, LoadMessage::Complete(..)) {
                 saw_complete = true;
                 break;
             }
@@ -959,15 +976,16 @@ mod tests {
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match message {
-            LoadMessage::Scaled(image) => {
+            LoadMessage::Scaled(image, _) => {
                 assert!(image.width() > 0);
                 assert!(image.height() > 0);
                 assert!(image.width() <= 200);
                 assert!(image.height() <= 200);
             }
-            LoadMessage::Complete(_)
+            LoadMessage::Complete(..)
             | LoadMessage::GalleryThumb(_, _)
-            | LoadMessage::InvalidFormat => {
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba una vista previa escalada del vecino")
             }
         }
@@ -989,12 +1007,13 @@ mod tests {
 
         let message = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
         match message {
-            LoadMessage::Scaled(image) => {
+            LoadMessage::Scaled(image, _) => {
                 assert_eq!(image.dimensions(), (200, 132));
             }
-            LoadMessage::Complete(_)
+            LoadMessage::Complete(..)
             | LoadMessage::GalleryThumb(_, _)
-            | LoadMessage::InvalidFormat => {
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba la preview cacheada del vecino como primer mensaje")
             }
         }
@@ -1024,10 +1043,10 @@ mod tests {
         let mut saw_scaled = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
-                LoadMessage::Scaled(_) => saw_scaled = true,
-                LoadMessage::GalleryThumb(_, _) => continue,
-                LoadMessage::Complete(_) => saw_complete = true,
-                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+                LoadMessage::Scaled(..) => saw_scaled = true,
+                LoadMessage::GalleryThumb(_, _) | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::Complete(..) => saw_complete = true,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba una imagen válida"),
             }
         }
         assert!(saw_scaled, "se esperaba al menos una vista previa escalada");
@@ -1066,7 +1085,10 @@ mod tests {
                 assert!(image.height() <= 64);
                 assert_eq!(path, copied);
             }
-            LoadMessage::Scaled(_) | LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Scaled(..)
+            | LoadMessage::Complete(..)
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba una miniatura de galería")
             }
         }
@@ -1102,7 +1124,10 @@ mod tests {
                 assert_eq!(image.get_pixel(0, 0).0, [30, 20, 10, 255]);
                 assert_eq!(path, info.file.path());
             }
-            LoadMessage::Scaled(_) | LoadMessage::Complete(_) | LoadMessage::InvalidFormat => {
+            LoadMessage::Scaled(..)
+            | LoadMessage::Complete(..)
+            | LoadMessage::GalleryCurrent(_)
+            | LoadMessage::InvalidFormat(_) => {
                 panic!("se esperaba la miniatura cacheada de galería")
             }
         }
@@ -1126,16 +1151,16 @@ mod tests {
         let loader = BackgroundImageLoader::new(&config);
         let (sender, receiver) = mpsc::channel();
 
-        loader.begin_load_gallery_thumb(&file_info, 40, 40, HWND::default(), sender);
+        loader.begin_load_gallery_thumb(&file_info, 64, 64, HWND::default(), sender);
 
         let mut saw_complete = false;
         let mut saw_gallery_thumb = false;
         while let Ok(message) = receiver.recv_timeout(Duration::from_secs(30)) {
             match message {
                 LoadMessage::GalleryThumb(_, _) => saw_gallery_thumb = true,
-                LoadMessage::Complete(_) => saw_complete = true,
-                LoadMessage::Scaled(_) => continue,
-                LoadMessage::InvalidFormat => panic!("se esperaba una imagen válida"),
+                LoadMessage::Complete(..) => saw_complete = true,
+                LoadMessage::Scaled(..) | LoadMessage::GalleryCurrent(_) => continue,
+                LoadMessage::InvalidFormat(_) => panic!("se esperaba una imagen válida"),
             }
         }
         assert!(
