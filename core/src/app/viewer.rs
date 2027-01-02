@@ -257,10 +257,10 @@ impl NavigationState {
         self.loaded_images.borrow_mut().push(path);
     }
 
-    // Solo lo alimentan los tests: en producción las previews precargadas
-    // llegan a la ventana por canal y el primer pintado lo cubre la caché
-    // en disco de begin_load (RF-35); este método deja el punto de entrada
-    // para poblar la caché en memoria si el loader pasa a notificarlas.
+    // Solo lo alimentan los tests: en producción la caché en memoria que
+    // se consulta al navegar es la de la ventana (`AppWindow.previews`,
+    // pintada por `set_gallery_current`); las previews precargadas llegan
+    // allí por canal. Este método deja el punto de entrada simétrico.
     #[cfg(test)]
     fn store_preview(&self, path: PathBuf, image: RgbaImage) {
         self.cpu_tracker.borrow_mut().insert_preview(path, image);

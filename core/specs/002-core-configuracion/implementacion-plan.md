@@ -1,263 +1,99 @@
-# Plan de Implementación: Caché, Navegación y Metadatos (Spec 002)
+# Plan de implementación — Spec 002
 
-## Visión General
+Actualizado: 2027-01-02. El estado de las tareas está en `tasks.md`; la
+evidencia de validación está en `validacion.md`. Este documento describe el
+flujo real y las decisiones vigentes para caché y navegación; no es una lista
+de trabajo ya completado.
 
-Implementar el flujo completo solicitado:
+## Módulos y estado
 
-1. Cargar imagen actual (preview + completa + thumbnail) - YA IMPLEMENTADO en background_loader.rs
-2. Cargar picasa.ini, desktop.ini, 1mage.json - NUEVO
-3. Cargar lista de archivos para navegar - PARCIAL en FolderInfo/FolderListing
-4. Cargar thumbnail de todos los archivos - PARCIAL
-5. Cargar preview de resto de archivos, empezando por: anterior y siguiente, y siguiendo ese orden - NUEVO
-6. Cargar imagen completa del anterior y siguiente - NUEVO
-7. Generar thumbnails necesarios - NUEVO
-8. Cargar previews de 5 anteriores y siguientes - NUEVO
-9. Mantener control de memoria para descargar lo que no hace falta - NUEVO
+- `src/app/app_config.rs`, `src/cli/mod.rs` y
+  `src/app/resource_manager.rs`: configuración, argumentos y recursos de
+  mensajes implementados.
+- `src/app/background_loader.rs`: carga en segundo plano, verificación de
+  identidad, preview persistida, miniatura de Windows y decodificación
+  completa del original.
+- `src/app/viewer.rs`: listado, índice, navegación, precarga de previews y
+  coordinación del loader.
+- `src/window/win32.rs`: imagen actual, previews residentes y caché de
+  imágenes completas recibidas.
+- `src/files.rs`: lectura de `.picasa.ini` y `desktop.ini`. `1mage.xml`
+  (lectura, precedencia y escritura) sigue pendiente.
+- Optimización de `desktop.ini` mediante `FolderType` (RF-44/RF-45) sigue
+  pendiente.
 
-## Arquitectura
+## Selección de la imagen al navegar
 
-### 1. Estructuras de Estado en `Viewer`
+El orden inmediato en la ventana es:
 
-Añadir campos al struct `Viewer` para tracking de navegación y caché:
+1. Imagen completa residente en RAM.
+2. Preview residente en RAM.
+3. Preview persistida en disco asociada a una candidata encontrada por hash
+   parcial. Se puede mostrar provisionalmente; el hash completo se verifica
+   después y un mismatch debe sustituirla por la imagen de la identidad
+   correcta.
+4. Miniatura disponible en la caché de Windows, solicitada a **1024 px** y
+   reducida al tamaño de preview de la ventana.
+5. Original. Se decodifica a sus dimensiones originales; no se reduce la
+   imagen completa al tamaño de preview. Direct2D determina el rectángulo de
+   destino según el área visible y el zoom vigente.
 
-```rust
-pub struct Viewer {
-    config: AppConfig,
-    path: PathBuf,
-    program: OsString,
-    
-    // Estado de navegación (RF-30 a RF-36)
-    folder_listing: Option<FolderListing>,  // Lista ordenada de la carpeta actual
-    current_index: Option<usize>,           // Índice de la imagen actual en el listado
-    
-    // Precargas RF-34: previews de vecinas
-    previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
-    thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
-    
-    // Control de memoria
-    loaded_images: Vec<PathBuf>,              // Rutas de imágenes completamente cargadas
-    max_cached_images: usize,                 // Límite de imágenes en memoria
-}
-```
+Si no hay una preview más rápida, el loader puede enviar una decodificación
+escalada del original como primer pintado mientras termina la decodificación
+completa. Esa preview transitoria no cambia las dimensiones ni la resolución
+de la imagen completa.
 
-### 2. Cargar lista de archivos (RF-29, RF-30)
+Al navegar, `set_gallery_current` pinta primero la completa residente y, si
+no está, la preview residente. Luego `begin_load` completa las fuentes que
+falten sin bloquear el hilo de UI. La miniatura de Windows se obtiene solo
+desde su caché; si no está disponible, se continúa con la siguiente fuente.
 
-En `Viewer::run`, después de inspeccionar el archivo inicial:
+## Caché residente de imágenes completas
 
-```rust
-// 2. Cargar lista de archivos para navegar (RF-29/30)
-let folder_listing = match FolderListing::from_path(&self.path) {
-    Ok(listing) => {
-        // RF-30: Orden natural tipo Explorador ya está implementado
-        // RF-29: Solo archivos de imagen compatibles (ya hace esto)
-        let current_idx = listing.current_index();
-        Some(listing)
-    }
-    Err(error) => {
-        error!("no se pudo listar la carpeta: {error}");
-        None
-    }
-};
+Objetivo solicitado: **máximo 5 imágenes completas en RAM**. Alrededor de
+cada navegación se deben conservar, si existen, la actual y sus vecinas
+inmediatas anterior/siguiente; los espacios restantes se asignan a imágenes
+vistas recientemente. El desalojo nunca debe retirar la actual ni una vecina
+inmediata mientras haya una alternativa menos prioritaria.
 
-// 3. Determinar índice actual
-let current_index = folder_listing.as_ref().and_then(|l| l.current_index().cloned());
-```
+Estado del código observado: `AppWindow.complete_cache` limita actualmente a
+3 imágenes y 256 MiB, y selecciona desalojos por distancia a la imagen actual.
+No implementa todavía la retención de hasta 5 imágenes con prioridad de las
+últimas vistas. Además, al abrir se inician cargas completas para las vecinas
+inmediatas; después de navegar se carga completa la nueva actual, pero las
+nuevas vecinas se precargan como previews. Estos puntos quedan pendientes en
+T10b y T10d.
 
-### 3. Cargar picasa.ini, desktop.ini, 1mage.json
+La caché de previews en memoria y la caché persistente en disco son distintas
+de esta política. La precarga de previews tiene un máximo de 100 posiciones;
+la caché persistente no tiene límite ni limpieza automática en esta spec
+(RF-27).
 
-Nuevo módulo `metadata_loader.rs` o funciones en `files.rs`:
+## Navegación y precarga
 
-```rust
-// Cargar .picasa.ini (RF-37/39/40/41)
-fn load_picasa_ini(folder_path: &Path) -> Result<PicasaMetadata, io::Error> {
-    let ini_path = folder_path.join(".picasa.ini");
-    // Parsear archivo INI simple
-    // Retornar leyenda, valoración, rotación, recorte, color por imagen
-    // Si falla o no existe, retornar defaults
-    Ok(PicasaMetadata::default())
-}
+- `FolderListing` define el orden compatible con el Explorador cuando está
+  disponible y usa el orden natural como fallback.
+- `preload_indices` recorre desde la actual hacia afuera: anterior, siguiente,
+  anterior-1, siguiente-1, hasta 100 previews o el final de la carpeta.
+- Las precargas de vecinos y miniaturas de galería comparten un limitador de
+  concurrencia de cuatro trabajos.
+- La navegación actualiza la galería y el índice antes de cargar la nueva
+  imagen. Los resultados tardíos de otra ruta no deben sustituir la imagen
+  actual.
 
-// Cargar desktop.ini (RF-42/43/46/47)
-fn load_desktop_ini(folder_path: &Path) -> Result<DesktopMetadata, io::Error> {
-    let ini_path = folder_path.join("desktop.ini");
-    // Leer LocalizedResourceName con expansión de variables %VAR%
-    // Leer campo InfoTip
-    // Si no existe o falla, retornar defaults
-    Ok(DesktopMetadata::default())
-}
+## Trabajo pendiente
 
-// Cargar 1mage.json (RF-38/40/41)
-fn load_1mage_json(folder_path: &Path) -> Result<1mageJson, io::Error> {
-    let json_path = folder_path.join("1mage.json");
-    // Leer JSON con ajustes por imagen (rotación, recorte, color, valoración, leyenda)
-    // Si no existe, retornar defaults
-    // Si está corrupto, ignorar y continuar (RF-41)
-    Ok(1mageJson::default())
-}
-```
+- Completar la precarga de imagen completa de las vecinas después de cada
+  navegación (T10b).
+- Cambiar la política de completas residentes a un máximo de cinco, con
+  actual/vecinas y últimas vistas prioritarias (T10d).
+- Implementar `1mage.xml` y la precedencia sobre `.picasa.ini` (T11b).
+- Implementar la oferta y escritura de `FolderType` (T14b).
+- Completar evidencia RF a RF y demo manual (T19).
 
-### 4. Cargar preview/thumbnail de vecinas (RF-34)
+## Validación observada
 
-Después de tener `folder_listing` e `current_index`:
-
-```rust
-// 4. Cargar preview del anterior y siguiente (RF-34)
-if let Some(listing) = &folder_listing {
-    let total = listing.files().count();
-    let current = current_index.unwrap_or(0);
-    
-    // Siguiente (RF-32)
-    if current + 1 < total {
-        let next_file = &listing.files()[current + 1];
-        // Iniciar carga en background de preview/thumbnail
-        load_neighbor_preview(next_file, /* es_next */ true, &config);
-    }
-    
-    // Anterior (RF-33)
-    if current > 0 {
-        let prev_file = &listing.files()[current - 1];
-        // Iniciar carga en background de preview/thumbnail
-        load_neighbor_preview(prev_file, /* es_next */ false, &config);
-    }
-}
-```
-
-### 5. Cargar imágenes completas de vecinas (RF-34)
-
-```rust
-// 6. Cargar imagen completa del anterior y siguiente (RF-34)
-fn load_neighbor_complete(file_info: &FileInfo, config: &AppConfig, image_sSender: Sender<LoadMessage>) {
-    let config_clone = config.clone();
-    let sender = image_sSender.clone();
-    std::thread::spawn(move || {
-        let loader = BackgroundImageLoader::new(&config_clone);
-        // Usar begin_load pero solo para obtener la imagen completa
-        // o decodificar directamente
-        // El resultado se almacenará en estado temporario
-    });
-}
-```
-
-### 6. Generar thumbnails necesarios (RF-49/50/51)
-
-```rust
-// 7. Generar thumbnails necesarios para la galería (RF-49/50/51)
-fn generate_folder_thumbnails(folder_path: &Path, config: &AppConfig) {
-    // Solicitar thumbnails 64x64 de Windows para cada imagen
-    // Guardarlos en caché para RF-49 (galería de miniaturas)
-    // RF-51: Distinguir miniatura de imagen actual vs resto
-}
-```
-
-### 7. Cargar previews de 5 anteriores y siguientes (RF-34 extensión)
-
-```rust
-// 8. Cargar previews de 5 anteriores y siguientes, en orden desde el actual
-fn load_surrounding_previews(
-    folder_listing: &FolderListing, 
-    current_index: usize, 
-    config: &AppConfig, 
-    image_sSender: Sender<LoadMessage>
-) {
-    let total = folder_listing.files().count();
-    
-    // Cargar previews de hasta 5 imágenes siguientes
-    let mut next_count = 0;
-    for i in (current_index + 1)..std::cmp::min(current_index + 6, total) {
-        let file = &folder_listing.files()[i];
-        load_preview_in_background(file, &config, image_sSender.clone(), /* es_next */ true);
-        next_count += 1;
-        if next_count >= 5 { break; }
-    }
-    
-    // Cargar previews de hasta 5 imágenes anteriores
-    let mut prev_count = 0;
-    for i (0..current_index).rev().take(5) {
-        let file = &folder_listing.files()[i];
-        load_preview_in_background(file, &config, image_sSender.clone(), /* es_next */ false);
-        prev_count += 1;
-        if prev_count >= 5 { break; }
-    }
-}
-```
-
-### 8. Control de memoria (RF-27, RF-28)
-
-```rust
-// 9. Mantener control de memoria utilizada para descargar lo que no hace falta
-fn manage_memory(
-    &mut self, 
-    new_path: &Path, 
-    max_cached: usize = 3
-) {
-    // RF-27: No hay límite automático de caché en esta spec
-    // Pero sí controlamos qué mantenemos en memoria
-    
-    // Descargar imágenes que no son vecinas inmediatas
-    // Mantener solo: imagen actual + vecinas inmediatas + máximo N otras
-    
-    let to_remove: Vec<&Path> = self.loaded_images
-        .iter()
-        .filter(|path| !es_vecina_inmediata(path, &new_path))
-        .take(self.loaded_images.len() - max_cached)
-        .collect();
-    
-    for path in to_remove {
-        // Liberar memoria/decodificación costosa
-        // Mantener solo thumbnail/preview en caché (RF-23/25/28)
-        self.loaded_images.retain(|p| p != path);
-    }
-}
-```
-
-## Flujo Completo Ejecutado
-
-```text
-1. main.rs parse args → AppConfig + path imagen
-2. Viewer::new(config, path)
-3. Viewer::run():
-   A. FileInfo::from_path(&path) - inspeccionar archivo
-   B. Show window inmediatamente (UI responsive)
-   C. FolderListing::from_path(&path) - listar imágenes carpeta (RF-29/30)
-   D. current_index = posición actual en listado
-   E. load_picasa_ini(folder) - metadatos por imagen (RF-37/39/40/41)
-   F. load_desktop_ini(folder) - nombre localizado (RF-42/43/46/47)
-   G. load_1mage_xml(folder) - ajustes usuario (RF-38/40/41)
-   H. background_loader.begin_load(&file_info, ...) - imagen actual (YA EXISTE)
-   I. Iniciar precargas RF-34:
-      - preview_next/prev en segundo plano
-      - thumbnail_next/prev 64x64
-      - imágenes completas vecinas en segundo plano
-   J. load_surrounding_previews - 5 antes/después
-   K. handle.run() - bucle de mensajes UI
-   L. Al navegar (next/previous):
-      - Usar preview_cached si existe (RF-35: desde caché primero)
-      - Si no, cargar normal pero mostrar primer pintado rápido
-      - RF-36: En extremos, mantener imagen actual
-   M. manage_memory - control memoria (RF-27/28)
-```
-
-## Checklist de Validación
-
-- [ ] `cargo test` pasa todos los tests
-- [ ] `cargo clippy -- -D warnings` sin warnings nuevos
-- [ ] `cargo fmt -- --check` formateo correcto
-- [ ] Test manual: abrir carpeta con múltiples imágenes
-  - [ ] Lista solo muestra archivos compatibles (RF-29)
-  - [ ] Orden es nombre natural o explorer order (RF-30)
-  - [ ] Navegar next/previous funciona correctamente (RF-32/33)
-  - [ ] En primer/último elemento, se mantiene imagen actual (RF-36)
-  - [ ] Precarga de next/prev es casi instantánea (RF-34)
-  - [ ] Al navegar a imagen precargada, se muestra desde caché (RF-35)
-- [ ] Test manual: .picasa.ini aplica leyenda/valoración/ajustes (RF-37/39/40/41)
-- [ ] Test manual: desktop.ini muestra nombre localizado (RF-42/43)
-- [ ] Test manual: 1mage.json tiene ajustes guardados (RF-38/40/41)
-- [ ] Test manual: fallo de escritura en caché avisa pero no bloquea (RF-28)
-- [ ] Test manual: memoria controlada, no se acumulan imágenes antiguas (RF-27)
-
-## Orden de Prioridad de Implementación
-
-1. **Fase 1 (esencial)**: FolderListing, current_index, navegación next/previous (RF-29/30/32/33/36)
-2. **Fase 2 (crítico)**: Precargas RF-34 (preview/thumbnail vecinas en segundo plano)
-3. **Fase 3 (metadatos)**: picasa.ini, desktop.ini, 1mage.json (RF-37 a RF-43)
-4. **Fase 4 (experiencia)**: 5 previews vecinas, control memoria, galería thumbnails (RF-49-51, RF-34 extensión)
+En Windows, desde `core/`: `cargo test` ejecutó 243 tests, con 241 pasados y
+2 fallidos reproducibles; `cargo clippy -- -D warnings`, `cargo fmt -- --check`
+y `git diff --check` pasaron. Los nombres de los tests y el detalle por RF
+están en `validacion.md`.

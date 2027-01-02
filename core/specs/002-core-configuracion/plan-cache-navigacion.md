@@ -1,199 +1,67 @@
-# Plan de Mejoras: Caché y Navegación (Spec 002)
+# Caché y navegación — decisiones vigentes
 
-## Objetivo
+Actualizado: 2027-01-02. El código vive en `src/app/background_loader.rs`,
+`src/app/viewer.rs` y `src/window/win32.rs`. El avance por tarea y la
+validación están en `tasks.md` y `validacion.md`.
 
-Alinear la implementación actual de caché y navegación con los requisitos de la spec 002, enfocándose en RF-23 a RF-36.
+## Orden de búsqueda para mostrar una imagen
 
-## Estado Actual vs. Objetivo
+Al navegar a una ruta, usar las fuentes en este orden:
 
-### RF-23: Caché totalmente funcional
+1. Imagen completa ya residente en RAM.
+2. Preview ya residente en RAM, si no hay completa.
+3. Preview persistida en disco asociada a una candidata encontrada por hash
+   parcial. Puede pintarse provisionalmente; el hash completo se verifica
+   después y un mismatch debe reemplazarla por la identidad correcta.
+4. Miniatura de Windows, si las fuentes anteriores no están disponibles.
+   Solicitarla a **1024 px** para conservar detalle en ventanas grandes y
+   reducirla al tamaño de preview de la ventana.
+5. Original. Decodificarlo a resolución nativa; no escalar la imagen completa
+   a las dimensiones de preview. Direct2D la presenta con el zoom vigente.
 
-- **Actual**: Preview regenerada solo al guardar, no proactivamente en uso
-- **Objetivo**: Si la preview cacheada falta o está corrupta, regenerarla automáticamente en aperturas siguientes
-- **Cambio**: Agregar verificación proactiva al inicio de `begin_load` - si `has_usable_cached_preview` falla, forzar regeneración
+El loader puede enviar una preview escalada del original para el primer
+pintado mientras termina la decodificación completa. La completa se mantiene
+sin escalar y queda disponible para el zoom. La miniatura de Windows es
+cache-only; si no existe, el flujo no debe fallar ni bloquear la imagen.
 
-### RF-24: Miniatura cacheada
+## Imágenes completas residentes
 
-- **Actual**: Solicitud a caché Windows, pero sin manejo explícito de fallo
-- **Objetivo**: Si Windows no proporciona miniatura, continuar sin ella (ya se hace, pero documentar)
-- **Cambio**: Añadir logging explícito y fallback cuando `request_windows_thumbnail` retorna None
+La caché de completas debe conservar como máximo **5 imágenes en total**:
 
-### RF-28: Fallo de escritura en caché
+- siempre la imagen actual;
+- las vecinas inmediata anterior y siguiente, cuando existan;
+- los espacios restantes para las imágenes vistas más recientemente.
 
-- **Actual**: Only warnings, sin flujo de control estructurado
-- **Objetivo**: Si no se puede escribir en caché, mostrar aviso en registro y continuar sin caché
-- **Cambio**: Estructurar el código para verificar resultado de `cache.save_preview/` `cache.save_thumbnail` y lanzar aviso consistente
+Al cambiar la actual, ajustar las prioridades y desalojar primero las
+completas menos recientes que no sean la actual ni una vecina inmediata. Esta
+caché de RAM no es la caché persistente de disco de RF-27: el límite no debe
+introducir limpieza ni límite de tamaño para la caché persistente.
 
-### RF-30: Navegación por carpeta
+## Estado actual y brecha
 
-- **Actual**: `FileInfo::sort` implementa orden natural, pero sin uso activo
-- **Objetivo**: Cargar solo archivos de imagen compatibles, ordenarlos por nombre natural tipo Explorador
-- **Cambio**: Verificar que `FolderInfo::get_images()` filtre y ordene correctamente; asegurar que RF-30 se cumpla en Viewer::run
+- La ventana consulta primero `complete_cache` y después `previews`.
+- `begin_load` intenta una preview persistida antes de Windows; después
+  solicita la miniatura de Windows a 1024 px y la escala a preview.
+- La carga completa usa `decode_full`, conservando las dimensiones originales.
+- La caché actual de completas está limitada a 3 imágenes y 256 MiB, con
+  desalojo por distancia a la actual; la política de 5 y recencia aún no está
+  implementada.
+- En el arranque se lanzan cargas completas de las vecinas inmediatas. Tras
+  navegar, se carga completa la nueva actual y se precargan previews de las
+  vecinas; mantener sus completas en RAM queda pendiente.
+- La precarga de previews llega hasta 100 posiciones desde la actual y los
+  trabajos de vecino/galería se limitan a cuatro concurrentes.
 
-### RF-32/33: Navegación siguiente/anterior
+## Tareas relacionadas
 
-- **Actual**: Parcialmente soportada, sin lógica explícita de orden
-- **Objetivo**: Botón siguiente mostrar siguiente imagen compatible; anterior mostrar anterior
-- **Cambio**: Implementar lógica en el manejador de eventos que use el orden de `FolderInfo::get_images()` y mantenga posición actual en extremos (RF-36)
+- **T10b:** cargar completa actual y completas de vecinas inmediatas tanto al
+  abrir como después de cada navegación.
+- **T10c:** previews en orden de navegación, hasta 100.
+- **T10d:** límite de cinco completas, prioridad actual/vecinas y retención de
+  las últimas vistas.
+- **T10e:** cambiar imagen actual, mostrar caché residente y continuar carga
+  sin bloquear UI.
 
-### RF-34: Precargado en segundo plano
-
-- **Actual**: Lógica de cache existe pero no claramente atado a navegación
-- **Objetivo**: Mientras visualiza imagen actual, precargar preview/miniatura de siguiente y anterior
-- **Cambio**: En `Viewer::run`, al navegar, activar precarga en hilo separado de preview/minis de vecinas
-
-### RF-35: Mostrar desde caché al navegar
-
-- **Actual**: Mostrar desde caché primero, pero sin rastreo explícito
-- **Objetivo**: Cuando navegue a imagen precargada, mostrar desde caché y luego sustituir con versión completa sin bloquear
-- **Cambio**: El flujo `LoadMessage::Scaled` → `LoadMessage::Complete` ya soporta esto; asegurar que el UI maneje la transición suave
-
-## Plan de Implementación
-
-### Fase 1: Mejoras de Caché (RF-23, RF-24, RF-28)
-
-#### 1.1 Verificación proactiva de preview cacheada (RF-23)
-
-**Archivo**: `core/src/app/background_loader.rs`
-
-Añadir al inicio del hilo de carga (después de calcular hash64k):
-
-```rust
-// Verificar si la preview cacheada es usable; si no, se regenerará
-let cache = service.storage().cache();
-let cache_usable = cache.has_usable_cached_preview(&hash64k, preview_width, preview_height);
-if !cache_usable {
-    debug!("Preview cacheada no usable, se regenerará automáticamente");
-    // No se envía preview cacheada; el flujo continuará decodificando la original
-}
-```
-
-#### 1.2 Manejo explícito de fallos en caché (RF-28)
-
-**Archivo**: `core/src/app/background_loader.rs`
-
-Rodear las operaciones de guardado con manejo estructurado:
-
-```rust
-// Guardar preview en caché
-if let Err(error) = cache.save_preview(&full_hash, &preview) {
-    warn!(
-        "no se pudo guardar la vista previa de '{}': {error}",
-        file_info.path().display()
-    );
-    // Continuar sin caché - la imagen se mostrará igualmente
-}
-
-// Guardar thumbnail
-if let Some(thumb) = thumbnail_to_save
-    && thumb.width == 64
-    && thumb.height == 64
-{
-    if let Err(error) = cache.save_thumbnail(&full_hash, &thumb) {
-        warn!(
-            "no se pudo guardar la miniatura de '{}': {error}",
-            file_info.path().display()
-        );
-        // Continuar sin miniatura - la imagen se mostrará igualmente
-    }
-}
-```
-
-### Fase 2: Mejoras de Navegación (RF-30, RF-32, RF-33, RF-34, RF-35)
-
-#### 2.1 Orden natural de imágenes (RF-30)
-
-**Archivo**: `core/src/app/background_loader.rs` y `core/src/app/viewer.rs`
-
-Verificar que `FolderInfo::get_images()` filtre y ordene correctamente:
-
-```rust
-// En FolderInfo o models, asegurar que solo se carguen imágenes compatibles
-// y estén ordenadas por nombre natural tipo Explorador
-pub fn get_images(&self) -> Vec<PathBuf> {
-    // Filtrar extensiones compatibles
-    // Ordenar por nombre natural
-    // Retornar solo rutas de archivo
-}
-```
-
-#### 2.2 Lógica de navegación RF-32/33
-
-**Archivo**: `core/src/app/viewer.rs` (eventos de botón)
-
-Implementar Next/Previous usando el orden de `FolderInfo::get_images()`:
-
-```rust
-fn navigate_next(&mut self) {
-    let images = self.folder_info.get_images();
-    let current_idx = images.iter().position(|p| /* comparar con path actual */);
-    match current_idx {
-        Some(idx) if idx + 1 < images.len() => {
-            // Cargar siguiente imagen: images[idx + 1]
-        }
-        _ => {
-            // Mantener imagen actual (RF-36): en último elemento o sin vecinas
-        }
-    }
-}
-
-fn navigate_previous(&mut self) {
-    let images = self.folder_info.get_images();
-    let current_idx = images.iter().position(|p| /* comparar con path actual */);
-    match current_idx {
-        Some(idx) if idx > 0 => {
-            // Cargar anterior imagen: images[idx - 1]
-        }
-        _ => {
-            // Mantener imagen actual (RF-36): en primer elemento o sin vecinas
-        }
-    }
-}
-```
-
-#### 2.3 Precargado en segundo plano (RF-34)
-
-**Archivo**: `core/src/app/viewer.rs` y `core/src/app/background_loader.rs`
-
-Al navegar a una imagen, activar precarga en hilo separado:
-
-```rust
-// En Viewer::run, después de cargar imagen actual:
-// Precargar preview de siguiente imagen en segundo plano
-let next_image_sender = handle.image_sender().clone();
-let next_file_info = /* obtener siguiente de FolderInfo */;
-let config = self.config.clone();
-std::thread::spawn(move || {
-    let loader = BackgroundImageLoader::new(&config);
-    if let Some(file_info) = next_file_info {
-        loader.begin_load(&file_info, preview_width, preview_height, hwnd, next_image_sender.clone());
-    }
-});
-
-// Igual para imagen anterior
-```
-
-#### 2.4 Transición desde caché (RF-35)
-
-**Archivo**: `core/src/app/background_loader.rs` (ya implementado en parte)
-
-El flujo actual ya soporta RF-35:
-
-1. Si hay candidate en BD con preview cacheada → enviarla como `LoadMessage::Scaled` (primer pintado)
-2. Luego enviar `LoadMessage::Complete` con imagen decodificada completa
-3. El UI muestra primero desde caché y sustituye después
-
-**Verificar**: Asegurar que este flujo se active también cuando el usuario navega a una imagen ya vista (no solo primera apertura).
-
-## Checklist de Validación
-
-Después de implementar, verificar que:
-
-- [ ] `cargo test` pasa todos los tests existentes
-- [ ] `cargo clippy -- -D warnings` sin warnings
-- [ ] `cargo fmt -- --check` formateo correcto
-- [ ] Test manual: borrar caché y verificar que se regenera automáticamente al reabrir misma imagen (RF-23)
-- [ ] Test manual: navegar next/previous entre imágenes de `tests/fixtures/` y verificar orden natural (RF-30)
-- [ ] Test manual: verificar que al llegar al primer/último elemento, se mantiene imagen actual (RF-36)
-- [ ] Test manual: navegar a imagen precargada y verificar que se muestra desde caché primero (RF-35)
-- [ ] Verificar warnings en registro cuando falla escritura en caché (RF-28)
+El original conserva resolución completa; Direct2D calcula su tamaño de
+destino a partir del zoom. No se debe escalar el original completo para
+insertarlo en `complete_cache`.

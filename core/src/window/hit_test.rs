@@ -132,7 +132,8 @@ pub fn gallery_click_path(hwnd: HWND, state: &AppWindow, lparam: LPARAM) -> Opti
 
     // Build ordered list of thumbnails (same order as renderer: the
     // FolderListing navigation order fixed in `gallery_order`)
-    let mut thumbnails: Vec<(&PathBuf, &RgbaImage)> = state.gallery_thumbnails.iter().collect();
+    let mut thumbnails: Vec<(&PathBuf, &std::sync::Arc<RgbaImage>)> =
+        state.gallery_thumbnails.iter().collect();
     thumbnails.sort_by(|a, b| {
         let position = |path: &PathBuf| {
             state
@@ -258,6 +259,9 @@ mod tests {
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             previews: HashMap::new(),
+            center_image_path: None,
+            pending_complete: None,
+            complete_cache: HashMap::new(),
             gallery_current: None,
             gallery_order: Vec::new(),
             gallery_height_px: crate::window::WindowConfig::default().gallery_height_px,

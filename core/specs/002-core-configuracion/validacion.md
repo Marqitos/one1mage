@@ -1,13 +1,23 @@
 # Validación final — Spec 002
 
-Fecha: 2027-01-01
+Fecha: 2027-01-02
+Entorno: Windows, ejecución local desde `core/`.
 
 ## Resultado
 
-- `cargo test`: 218 tests pasan, 0 fallan.
+- `cargo test`: 243 tests ejecutados; 241 pasan y 2 fallan.
+- Los dos fallos se repitieron individualmente y son reproducibles:
+  - `app::background_loader::tests::hash_mismatch_replaces_the_cached_preview_with_the_decoded_image`
+  - `window::win32::tests::stale_complete_from_previous_navigation_is_not_accepted`
 - `cargo clippy -- -D warnings`: limpio.
 - `cargo fmt -- --check`: limpio.
+- `git diff --check`: limpio.
 - Demo manual: pendiente.
+
+Esta ejecución incluye cambios locales sin commit; no equivale a una
+validación del último commit. Los dos tests fallidos dejan RF-26 y la
+protección frente a resultados obsoletos durante navegación pendientes de
+regresión/corrección.
 
 ## Cobertura RF a RF
 
@@ -38,8 +48,8 @@ Fecha: 2027-01-01
 | RF-23 | Test de regeneración de preview cacheada faltante/corrupta | ok |
 | RF-24 | Test de continuar sin miniatura si Windows no la proporciona | ok |
 | RF-25 | Test de asociación preview/miniatura por hash completo | ok |
-| RF-26 | Test de no usar preview/miniatura de identidad anterior si hash no coincide | ok |
-| RF-27 | Test de que no hay límite de tamaño ni limpieza de caché | pendiente |
+| RF-26 | `hash_mismatch_replaces_the_cached_preview_with_the_decoded_image` | fallo reproducible |
+| RF-27 | La caché persistente en disco no tiene límite ni limpieza automática; falta evidencia específica | pendiente |
 | RF-28 | Test de fallo de escritura en caché: aviso y continuar sin caché | ok |
 | RF-29 | Test de cargar solo imágenes compatibles de la carpeta | ok |
 | RF-30 | Test de orden del Explorador o nombre natural | ok |
@@ -47,13 +57,13 @@ Fecha: 2027-01-01
 | RF-32 | Test de botón siguiente / flecha derecha | ok |
 | RF-33 | Test de botón anterior / flecha izquierda | ok |
 | RF-34 | Test de precarga en segundo plano de vecinas | ok |
-| RF-35 | Test de primer pintado desde caché al navegar | ok |
+| RF-35 | Tests de primer pintado desde caché; `stale_complete_from_previous_navigation_is_not_accepted` falla | fallo reproducible |
 | RF-36 | Test de detención en primera y última imagen | ok |
 | RF-37 | Test de lectura de `.picasa.ini`: leyenda, valoración, ajustes | ok |
 | RF-38 | Test de `1mage.xml` por carpeta, creado/actualizado desde UI | pendiente |
 | RF-39 | Test de precedencia de `1mage.xml` sobre `.picasa.ini` | pendiente |
 | RF-40 | Test de guardado de cambios de usuario en `1mage.xml` | pendiente |
-| RF-41 | Test de `.picasa.ini` o `1mage.xml` corrupto: ignorar y continuar | ok |
+| RF-41 | `.picasa.ini` corrupto se ignora; `1mage.xml` aún no está implementado | parcial |
 | RF-42 | Test de `desktop.ini`: `LocalizedResourceName` con expansión de variables | ok |
 | RF-43 | Test de `desktop.ini`: `InfoTip` mostrado en interfaz | ok |
 | RF-44 | Test de oferta de optimizar carpeta para imágenes (mayoría de imágenes) | pendiente |
@@ -74,12 +84,20 @@ Fecha: 2027-01-01
 
 ## RNF
 
-- Plataforma Windows: verificado en CI (windows-latest).
+- Plataforma objetivo Windows; esta verificación se ejecutó localmente en
+  Windows. No se consultó CI en esta actualización.
 - Mensajes de usuario en idioma resuelto según RF-3 y RF-17.
 - Configuración inválida deja aviso en registro y nunca bloquea el arranque.
 - Navegar entre imágenes precargadas no bloquea la ventana.
 - Archivos originales y `.picasa.ini` nunca se modifican; ediciones en `1mage.xml`.
 - `desktop.ini`: solo sección `[One1mage]` y `FolderType` al optimizar.
+- La caché residente de imágenes completas en RAM es independiente de la
+  caché persistente sin límite de RF-27. La política solicitada de hasta 5
+  completas (actual + vecinas inmediatas + últimas vistas) sigue pendiente;
+  el código actual limita `complete_cache` a 3 imágenes y 256 MiB.
+- El loader solicita la miniatura cacheada de Windows a 1024 px y la escala
+  al tamaño de preview. La imagen completa se decodifica a resolución
+  original y Direct2D la presenta según el zoom.
 
 ## Demo manual
 
@@ -89,7 +107,8 @@ Pendiente de ejecutar desde `core/`:
 - Arrancar con `--config` a un archivo válido y a uno corrupto; comprobar comportamiento.
 - Comprobar contenido del log diario (`AAAAMMDD.log`) con tiempos de las fases.
 - Navegar entre imágenes de `tests/fixtures/` en orden del Explorador.
-- Carpeta con `.picasa.ini` y `1mage.xml` de prueba: verificar cambios aplicados.
+- Carpeta con `.picasa.ini` y `1mage.xml` de prueba: pendiente; `1mage.xml`
+  no está implementado todavía.
 - Caché borrada a propósito: verificar que se regenera sola.
 - Carpeta con `desktop.ini` propio: comprobar nombre/InfoTip mostrados y opción de optimizar.
 - Navegar desde la galería de miniaturas.

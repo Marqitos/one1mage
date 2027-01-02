@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, mpsc};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -20,6 +20,43 @@ use crate::wic::{decode_full, decode_scaled, fit_dimensions};
 use crate::window::win32::WM_IMAGE_LOADED;
 
 const PREFIX_LEN: usize = 64 * 1024;
+
+/// Limitador de concurrencia para precargas (vecinas y galería): sin él,
+/// navegar lanza hasta ~100 hilos que abren BD y decodifican a la vez,
+/// compitiendo con la carga principal por CPU/disco/BD. La carga de la
+/// imagen destino (`begin_load`) no pasa por aquí: es prioritaria.
+struct ConcurrencyLimiter {
+    active: Mutex<usize>,
+    freed: Condvar,
+    max: usize,
+}
+
+struct ConcurrencyPermit<'a>(&'a ConcurrencyLimiter);
+
+impl ConcurrencyLimiter {
+    fn acquire(&self) -> ConcurrencyPermit<'_> {
+        let mut active = self.active.lock().unwrap();
+        while *active >= self.max {
+            active = self.freed.wait(active).unwrap();
+        }
+        *active += 1;
+        ConcurrencyPermit(self)
+    }
+}
+
+impl Drop for ConcurrencyPermit<'_> {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap();
+        *active -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+static PRELOAD_LIMITER: LazyLock<ConcurrencyLimiter> = LazyLock::new(|| ConcurrencyLimiter {
+    active: Mutex::new(0),
+    freed: Condvar::new(),
+    max: 4,
+});
 
 #[derive(Debug)]
 pub enum LoadMessage {
@@ -66,6 +103,17 @@ pub(crate) fn send_message(
         let _ = PostMessageW(hwnd, WM_IMAGE_LOADED, WPARAM(0), LPARAM(0));
     }
     true
+}
+
+/// Escala una imagen (p. ej. la miniatura de Windows) para que encaje
+/// en la caja de preview, conservando el aspecto.
+fn scaled_to_preview(image: RgbaImage, max_width: u32, max_height: u32) -> RgbaImage {
+    let (width, height) = fit_dimensions(image.width(), image.height(), max_width, max_height);
+    if (width, height) == image.dimensions() {
+        image
+    } else {
+        image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3)
+    }
 }
 
 fn invalid_format(sender: &mpsc::Sender<LoadMessage>, hwnd: HWND, path: PathBuf) {
@@ -160,16 +208,20 @@ impl BackgroundImageLoader {
             }
 
             if !sent_first_paint {
-                // Transient 256x256 Windows preview as first paint
-                // while the original is decoded (spec 001 RF-30). The
+                // Transient Windows preview as first paint while the
+                // original is decoded (spec 001 RF-30), requested at
+                // 1024px (the shell returns whatever it has cached). The
                 // 64x64 thumbnail is for gallery boxes (spec 002), not
                 // for the main view. Cache-only, so this fails fast.
                 if let Some(thumb) =
-                    crate::storage::request_windows_thumbnail(&file_info.path(), 256)
+                    crate::storage::request_windows_thumbnail(&file_info.path(), 1024)
                     && let Some(image) = thumb.to_rgba_image()
-                    && !send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path()))
                 {
-                    return;
+                    let image = scaled_to_preview(image, preview_width, preview_height);
+                    if !send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path())) {
+                        return;
+                    }
+                    sent_first_paint = true;
                 }
             }
 
@@ -190,26 +242,32 @@ impl BackgroundImageLoader {
             let hash_full_start = Instant::now();
             let hash_thread = std::thread::spawn(move || SHA256::from_slice(hash_bytes.as_ref()));
 
-            let decode_scaled_start = Instant::now();
-            let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
-                Ok(image) => image,
-                Err(error) => {
-                    warn!(
-                        "no se pudo decodificar la vista previa de '{}': {error}",
-                        path_display
-                    );
+            // La escalada decodificada del original solo hace falta como
+            // primer pintado si no llegó ninguna preview (disco/Windows ya
+            // en pantalla): la completa va después tal cual, sin escalar,
+            // y el renderer la ajusta al rect del zoom al dibujar.
+            if !sent_first_paint {
+                let decode_scaled_start = Instant::now();
+                let scaled = match decode_scaled(&bytes, preview_width, preview_height) {
+                    Ok(image) => image,
+                    Err(error) => {
+                        warn!(
+                            "no se pudo decodificar la vista previa de '{}': {error}",
+                            path_display
+                        );
+                        let _ = hash_thread.join();
+                        invalid_format(&sender, hwnd, file_info.path());
+                        return;
+                    }
+                };
+                info!(
+                    "Vista previa escalada decodificada en {:?}",
+                    decode_scaled_start.elapsed()
+                );
+                if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled, file_info.path())) {
                     let _ = hash_thread.join();
-                    invalid_format(&sender, hwnd, file_info.path());
                     return;
                 }
-            };
-            info!(
-                "Vista previa escalada decodificada en {:?}",
-                decode_scaled_start.elapsed()
-            );
-            if !send_message(&sender, hwnd, LoadMessage::Scaled(scaled, file_info.path())) {
-                let _ = hash_thread.join();
-                return;
             }
 
             let decode_full_start = Instant::now();
@@ -285,7 +343,7 @@ impl BackgroundImageLoader {
             info!("Preview guardada en {:?}", save_preview_start.elapsed());
 
             // Gallery thumbnail (64x64), requested fresh for saving:
-            // the transient 256x256 preview above is never cached.
+            // the transient Windows preview above is never cached.
             let save_thumb_start = Instant::now();
             let thumbnail_to_save =
                 crate::storage::request_windows_thumbnail(&file_info.path(), 64);
@@ -334,6 +392,7 @@ impl BackgroundImageLoader {
             let hwnd = HWND(hwnd_value as *mut c_void);
             let path_display = file_info.path().to_string_lossy().to_string();
 
+            let _permit = PRELOAD_LIMITER.acquire();
             info!("Precarga de vecino iniciada: '{}'", path_display);
 
             let read_start = Instant::now();
@@ -382,9 +441,10 @@ impl BackgroundImageLoader {
             }
 
             // Miniatura transitoria de Windows como primer pintado del vecino
-            if let Some(thumb) = crate::storage::request_windows_thumbnail(&file_info.path(), 256)
+            if let Some(thumb) = crate::storage::request_windows_thumbnail(&file_info.path(), 1024)
                 && let Some(image) = thumb.to_rgba_image()
             {
+                let image = scaled_to_preview(image, preview_width, preview_height);
                 let _ = send_message(&sender, hwnd, LoadMessage::Scaled(image, file_info.path()));
                 return;
             }
@@ -449,6 +509,7 @@ impl BackgroundImageLoader {
             let hwnd = HWND(hwnd_value as *mut c_void);
             let path_display = file_info.path().to_string_lossy().to_string();
 
+            let _permit = PRELOAD_LIMITER.acquire();
             info!("Carga de miniatura de galería iniciada: '{}'", path_display);
 
             let read_start = Instant::now();

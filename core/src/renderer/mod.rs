@@ -11,6 +11,7 @@ pub mod dxgi;
 
 use image::RgbaImage;
 use std::path::PathBuf;
+use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D::{
     D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
@@ -118,7 +119,7 @@ pub trait Renderer {
     /// `current` is the path of the image currently displayed (for highlighting).
     fn set_gallery_thumbnails(
         &mut self,
-        _thumbnails: &[(PathBuf, RgbaImage)],
+        _thumbnails: &[(PathBuf, Arc<RgbaImage>)],
         _current: Option<&PathBuf>,
     ) -> Result<()> {
         Ok(())

@@ -101,31 +101,13 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-29, RF-30, RF-31, RF-36)
   Hecho cuando: tests de `folder_listing_*` en verde.
 
-- [x] T8c. **PLAN**: Extender `Viewer` en `src/app/viewer.rs` con estado de
-  navegación y caché según `implementacion-plan.md`:
-
-  ```rust
-  pub struct Viewer {
-      config: AppConfig,
-      path: PathBuf,
-      program: OsString,
-      
-      // Estado de navegación (RF-30 a RF-36)
-      folder_listing: Option<FolderListing>,  // Lista ordenada de la carpeta actual
-      current_index: Option<usize>,           // Índice de la imagen actual en el listado
-      
-      // Precargas RF-34: previews de vecinas
-      previews: HashMap<PathBuf, RgbaImage>, // Previews precargadas
-      thumbnails: HashMap<PathBuf, RgbaImage>, // Thumbnails precargados
-      
-      // Control de memoria
-      loaded_images: Vec<PathBuf>,              // Rutas de imágenes completamente cargadas
-      max_cached_images: usize,                 // Límite de imágenes en memoria
-  }
-  ```
-
+- [x] T8c. **PLAN**: Estado de navegación en `src/app/viewer.rs` y
+  presentación de galería en `src/window/win32.rs`. El listado/índice viven
+  en el estado de navegación; las previews y completas residentes se
+  administran en las capas de navegación/ventana, no como campos del
+  `Viewer` propuesto en el borrador anterior.
   (RF-31, RF-34, RF-35, RF-49, RF-51)
-  Hecho cuando: struct `Viewer` tiene los campos y compila.
+  Hecho cuando: estado de navegación y galería integrados y compilan.
 
 - [x] T9. Navegación siguiente/anterior con detención en extremos en
   `src/app/viewer.rs`.
@@ -147,12 +129,18 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34, RF-35)
   Hecho cuando: test de precarga de vecinas y primer pintado desde caché en verde.
 
-- [x] T10b. **PLAN**: Precarga de imagen completa de vecinas (siguiente/anterior)
-  en `src/app/viewer.rs`: tras `begin_load_neighbor`, lanzar `begin_load`
-  para la imagen completa de vecinas inmediatas y almacenar en
-  `loaded_images` para control de memoria.
+- [ ] T10b. Precarga de imagen completa de vecinas (siguiente/anterior) en
+  `src/app/viewer.rs`: cargar la completa de la imagen actual y mantener
+  precargadas las completas de sus vecinas inmediatas, tanto al abrir como
+  después de cada navegación. La completa conserva su resolución original;
+  la muestra Direct2D según el zoom.
+  Estado observado: al abrir se lanzan cargas completas para las vecinas
+  inmediatas; al navegar se carga completa la nueva imagen actual, pero las
+  nuevas vecinas se precargan como preview. Falta mantener completas las
+  vecinas inmediatas después de cada movimiento.
   (RF-34)
-  Hecho cuando: test de carga completa de vecinas en verde.
+  Hecho cuando: tests confirman completa actual + vecinas inmediatas al
+  abrir y navegar, sin exceder la política de caché de T10d.
 
 - [x] T10c. **PLAN**: Precarga de previews en orden de navegación desde la
   imagen actual hacia afuera: prev, next, prev-1, next-1, prev-2, next-2...
@@ -160,12 +148,20 @@ Tareas de <30 min, ordenadas por dependencia. Cada una con sus RF y una línea
   (RF-34 extensión)
   Hecho cuando: test de precarga en orden de navegación en verde.
 
-- [x] T10d. **PLAN**: Control de memoria (`manage_memory`) en
-  `src/app/viewer.rs`: `MemoryBudget` calculado dinámicamente (15% RAM, 50% VRAM),
-  trackers CPU/GPU con umbrales suaves (80%), evicción por distancia al índice actual.
-  Solo evicta si se supera el umbral; mantiene actual + vecinas inmediatas ±2.
+- [ ] T10d. Política de caché de imágenes completas residentes en RAM,
+  implementada en `src/window/win32.rs`: máximo de 5 completas en total,
+  incluyendo la actual y, cuando existan, las vecinas anterior y siguiente;
+  los espacios restantes conservan imágenes vistas recientemente. Al
+  navegar, priorizar actual > vecinas inmediatas > últimas vistas y desalojar
+  primero las menos recientes que no sean actuales ni vecinas. Esta política
+  es independiente de la caché persistente en disco, que RF-27 deja sin
+  límite ni limpieza automática.
+  Estado observado: `complete_cache` aún limita a 3 imágenes y 256 MiB y
+  desaloja por distancia a la actual; no conserva explícitamente las últimas
+  vistas.
   (RF-27, RF-28)
-  Hecho cuando: test de control de memoria en verde.
+  Hecho cuando: tests verifican el máximo de 5, retención de actual/vecinas,
+  selección de las últimas vistas y desalojo correcto.
 
 - [x] T10e. **PLAN**: Manejo de navegación en `Viewer::run`: al recibir
   `navigate_receiver` (next/previous/gallery click), actualizar

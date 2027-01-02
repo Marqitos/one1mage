@@ -43,6 +43,15 @@ use windows::{
 /// Custom message for background image loading completion
 pub const WM_IMAGE_LOADED: u32 = WM_USER + 1;
 
+/// Máximo de previews escaladas en memoria (alineado con el tope de
+/// precarga de vecinas): al superarlo se desaloja la más lejana a la actual.
+const PREVIEW_CACHE_MAX: usize = 100;
+
+/// Caché de imágenes completas en memoria: pocas y acotadas en bytes
+/// (una completa de 24 MP son ~96 MB); lo demás lo cubre la preview.
+const COMPLETE_CACHE_MAX_COUNT: usize = 3;
+const COMPLETE_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Custom message for gallery thumbnail click navigation
 pub const WM_NAVIGATE: u32 = WM_USER + 2;
 
@@ -64,10 +73,19 @@ pub struct AppWindow {
     /// When 0, no gallery is shown.
     pub gallery_height_px: i32,
     /// Miniaturas de la galería: ruta del archivo -> imagen RGBA (40x40 o 64x64).
-    pub gallery_thumbnails: HashMap<PathBuf, RgbaImage>,
+    pub gallery_thumbnails: HashMap<PathBuf, std::sync::Arc<RgbaImage>>,
     /// Previews escaladas recibidas por ruta (incluidas las de vecinas
     /// precargadas, que no se pintan en el centro).
     pub previews: HashMap<PathBuf, image::RgbaImage>,
+    /// Ruta de la imagen mostrada en el centro (para tests/diagnóstico).
+    pub center_image_path: Option<PathBuf>,
+    /// Imagen completa recibida pero no pintada aún: ya se muestra una
+    /// preview a tamaño de pantalla y la completa solo se necesita para
+    /// hacer zoom; se pinta entonces (`flush_pending_complete`).
+    pub pending_complete: Option<(std::sync::Arc<image::RgbaImage>, PathBuf)>,
+    /// Completas ya decodificadas, por ruta: paso 1 de la preferencia de
+    /// pintado (completa en RAM antes que preview/disco/miniatura).
+    pub complete_cache: HashMap<PathBuf, std::sync::Arc<image::RgbaImage>>,
     /// Ruta de la imagen actual en la galería (para distinguirla visualmente).
     pub gallery_current: Option<PathBuf>,
     /// Orden de navegación de la carpeta (RF-49): las miniaturas se
@@ -115,9 +133,32 @@ impl AppWindow {
     }
 
     /// Marca `path` como imagen actual de la galería y refresca el strip.
+    ///
+    /// Orden de pintado al navegar: primero la completa en memoria si
+    /// está, después la preview en memoria; el loader aportará luego la
+    /// de disco/Windows y la completa del original.
     pub fn set_gallery_current(&mut self, path: PathBuf) {
-        self.gallery_current = Some(path);
+        if self
+            .pending_complete
+            .as_ref()
+            .is_some_and(|(_, pending_path)| pending_path != &path)
+        {
+            self.pending_complete = None;
+        }
+        self.gallery_current = Some(path.clone());
         self.sync_gallery_to_renderer();
+        if let Some(complete) = self.complete_cache.get(&path).cloned() {
+            self.pending_complete = None;
+            self.center_image_path = Some(path);
+            if let Err(error) = self.update_image((*complete).clone()) {
+                self.record_failure(error);
+            }
+        } else if let Some(preview) = self.previews.get(&path).cloned() {
+            self.center_image_path = Some(path);
+            if let Err(error) = self.update_image(preview) {
+                self.record_failure(error);
+            }
+        }
     }
 
     /// Fija el orden de navegación (`FolderListing`) con el que se dibujan
@@ -125,6 +166,82 @@ impl AppWindow {
     pub fn set_gallery_order(&mut self, order: Vec<PathBuf>) {
         self.gallery_order = order;
         self.sync_gallery_to_renderer();
+    }
+
+    /// Desaloja previews hasta volver al máximo, empezando por la más
+    /// lejana a la imagen actual en el orden de navegación.
+    fn evict_excess_previews(&mut self) {
+        while self.previews.len() > PREVIEW_CACHE_MAX {
+            let current_position = self
+                .gallery_current
+                .as_ref()
+                .and_then(|current| self.gallery_order.iter().position(|p| p == current));
+            let victim = self
+                .previews
+                .keys()
+                .filter(|path| Some(*path) != self.gallery_current.as_ref())
+                .max_by_key(|path| {
+                    let position = self
+                        .gallery_order
+                        .iter()
+                        .position(|ordered| ordered == *path)
+                        .unwrap_or(usize::MAX);
+                    match (position, current_position) {
+                        (usize::MAX, _) => usize::MAX,
+                        (index, Some(current)) => index.abs_diff(current),
+                        (index, None) => index,
+                    }
+                })
+                .cloned();
+            match victim {
+                Some(path) => {
+                    self.previews.remove(&path);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Desaloja completas hasta cumplir el límite de cantidad y de bytes,
+    /// empezando por la más lejana a la actual (nunca la actual).
+    fn evict_excess_completes(&mut self) {
+        let total_bytes = |cache: &HashMap<PathBuf, std::sync::Arc<image::RgbaImage>>| {
+            cache
+                .values()
+                .map(|image| u64::from(image.width()) * u64::from(image.height()) * 4)
+                .sum::<u64>()
+        };
+        while self.complete_cache.len() > COMPLETE_CACHE_MAX_COUNT
+            || total_bytes(&self.complete_cache) > COMPLETE_CACHE_MAX_BYTES
+        {
+            let current_position = self
+                .gallery_current
+                .as_ref()
+                .and_then(|current| self.gallery_order.iter().position(|p| p == current));
+            let victim = self
+                .complete_cache
+                .keys()
+                .filter(|path| Some(*path) != self.gallery_current.as_ref())
+                .max_by_key(|path| {
+                    let position = self
+                        .gallery_order
+                        .iter()
+                        .position(|ordered| ordered == *path)
+                        .unwrap_or(usize::MAX);
+                    match (position, current_position) {
+                        (usize::MAX, _) => usize::MAX,
+                        (index, Some(current)) => index.abs_diff(current),
+                        (index, None) => index,
+                    }
+                })
+                .cloned();
+            match victim {
+                Some(path) => {
+                    self.complete_cache.remove(&path);
+                }
+                None => break,
+            }
+        }
     }
 
     /// Pasa las miniaturas, ya ordenadas, y la imagen actual al renderer.
@@ -159,25 +276,64 @@ impl AppWindow {
     pub fn handle_load_message(&mut self, message: LoadMessage) {
         match message {
             LoadMessage::Scaled(image, path) => {
-                self.previews.insert(path.clone(), image.clone());
-                if self.accepts_image(&path)
-                    && let Err(error) = self.update_image(image)
-                {
-                    self.record_failure(error);
+                // No degradar lo ya mostrado/guardado target con una
+                // escalada menor, ni repintarla en el centro.
+                let already_shown_bigger = self.center_image_path.as_deref()
+                    == Some(path.as_path())
+                    && self.previews.get(&path).is_some_and(|existing| {
+                        existing.width() >= image.width() && existing.height() >= image.height()
+                    });
+                let supersedes = self.previews.get(&path).is_none_or(|existing| {
+                    u64::from(image.width()) * u64::from(image.height())
+                        > u64::from(existing.width()) * u64::from(existing.height())
+                });
+                if supersedes {
+                    self.previews.insert(path.clone(), image.clone());
+                }
+                self.evict_excess_previews();
+                if self.accepts_image(&path) && !already_shown_bigger {
+                    self.center_image_path = Some(path);
+                    if let Err(error) = self.update_image(image) {
+                        self.record_failure(error);
+                    }
                 }
             }
             LoadMessage::Complete(image, path) => {
-                if self.accepts_image(&path)
-                    && let Err(error) = self.update_image(image)
-                {
-                    self.record_failure(error);
+                // La completa se conserva en RAM (paso 1 de la preferencia
+                // al volver a ella), aunque ahora sea de una vecina
+                // precargada y no deba pintarse en el centro. Su preview
+                // queda preservada antes de poder descartarla: la escalada
+                // ya guardada si llegó una, o una derivada de la propia
+                // completa si no. En disco la guarda el loader tras
+                // verificar el hash (begin_load).
+                let complete = std::sync::Arc::new(image);
+                self.complete_cache.insert(path.clone(), complete.clone());
+                self.evict_excess_completes();
+                self.previews
+                    .entry(path.clone())
+                    .or_insert_with(|| derive_preview(&complete));
+                self.evict_excess_previews();
+                if self.accepts_image(&path) {
+                    if self.center_image_path.as_deref() == Some(path.as_path()) {
+                        // Ya se ve una preview a tamaño de pantalla: la
+                        // completa queda en espera para el zoom, sin el
+                        // coste de crear su bitmap en el hilo de UI ahora.
+                        self.pending_complete = Some((complete, path));
+                    } else {
+                        self.pending_complete = None;
+                        self.center_image_path = Some(path);
+                        if let Err(error) = self.update_image((*complete).clone()) {
+                            self.record_failure(error);
+                        }
+                    }
                 }
             }
             LoadMessage::GalleryCurrent(path) => {
                 self.set_gallery_current(path);
             }
             LoadMessage::GalleryThumb(image, path) => {
-                self.gallery_thumbnails.insert(path, image);
+                self.gallery_thumbnails
+                    .insert(path, std::sync::Arc::new(image));
                 self.sync_gallery_to_renderer();
             }
             LoadMessage::InvalidFormat(path) => {
@@ -187,6 +343,60 @@ impl AppWindow {
                     self.record_failure(error);
                 }
             }
+        }
+    }
+
+    /// Pinta la completa diferida si la hay y sigue siendo la actual.
+    /// Se invoca al hacer zoom: la completa solo se necesita entonces.
+    fn flush_pending_complete(&mut self) {
+        let Some((image, path)) = self.pending_complete.take() else {
+            return;
+        };
+        if self.accepts_image(&path) {
+            self.center_image_path = Some(path);
+            if let Err(error) = self.update_image((*image).clone()) {
+                self.record_failure(error);
+            }
+        }
+    }
+
+    pub fn zoom_in(&mut self) -> windows::core::Result<()> {
+        self.flush_pending_complete();
+        match self.renderer.as_mut() {
+            Some(renderer) => renderer.zoom_in(),
+            None => Ok(()),
+        }
+    }
+
+    pub fn zoom_out(&mut self) -> windows::core::Result<()> {
+        self.flush_pending_complete();
+        match self.renderer.as_mut() {
+            Some(renderer) => renderer.zoom_out(),
+            None => Ok(()),
+        }
+    }
+
+    pub fn reset_zoom(&mut self) -> windows::core::Result<()> {
+        self.flush_pending_complete();
+        match self.renderer.as_mut() {
+            Some(renderer) => renderer.reset_zoom(),
+            None => Ok(()),
+        }
+    }
+
+    pub fn set_zoom_factor(&mut self, factor: f32) -> windows::core::Result<()> {
+        self.flush_pending_complete();
+        match self.renderer.as_mut() {
+            Some(renderer) => renderer.set_zoom_factor(factor),
+            None => Ok(()),
+        }
+    }
+
+    pub fn pan(&mut self, dx: f32, dy: f32) -> windows::core::Result<()> {
+        self.flush_pending_complete();
+        match self.renderer.as_mut() {
+            Some(renderer) => renderer.pan(dx, dy),
+            None => Ok(()),
         }
     }
 
@@ -230,10 +440,29 @@ impl AppWindow {
     }
 }
 
+/// Preview derivada de una imagen completa al perderla de memoria:
+/// ajuste a 512×512 conservando el aspecto, sin ampliar.
+fn derive_preview(image: &image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = image.dimensions();
+    let scale = (512.0 / f64::from(width.max(1)))
+        .min(512.0 / f64::from(height.max(1)))
+        .min(1.0);
+    let target_w = ((f64::from(width) * scale).round() as u32).max(1);
+    let target_h = ((f64::from(height) * scale).round() as u32).max(1);
+    image::imageops::resize(
+        image,
+        target_w,
+        target_h,
+        image::imageops::FilterType::Lanczos3,
+    )
+}
+
 /// Miniaturas en el orden fijado por `gallery_order` (RF-49); las que no
 /// estén en la lista van al final ordenadas por ruta.
-pub(crate) fn ordered_gallery_thumbnails(state: &AppWindow) -> Vec<(PathBuf, image::RgbaImage)> {
-    let mut thumbnails: Vec<(PathBuf, image::RgbaImage)> = state
+pub(crate) fn ordered_gallery_thumbnails(
+    state: &AppWindow,
+) -> Vec<(PathBuf, std::sync::Arc<image::RgbaImage>)> {
+    let mut thumbnails: Vec<(PathBuf, std::sync::Arc<image::RgbaImage>)> = state
         .gallery_thumbnails
         .iter()
         .map(|(path, image)| (path.clone(), image.clone()))
@@ -301,6 +530,9 @@ pub fn create_window(
             gallery_height_px: config.gallery_height_px,
             gallery_thumbnails: HashMap::new(),
             previews: HashMap::new(),
+            center_image_path: None,
+            pending_complete: None,
+            complete_cache: HashMap::new(),
             gallery_current: None,
             gallery_order: Vec::new(),
         });
@@ -638,6 +870,34 @@ mod tests {
     use crate::window::WindowConfig;
     use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, HCURSOR};
 
+    /// Renderer que anota las dimensiones de cada imagen pintada.
+    struct RecordingRenderer {
+        painted: std::rc::Rc<std::cell::RefCell<Vec<(u32, u32)>>>,
+    }
+
+    impl crate::renderer::Renderer for RecordingRenderer {
+        fn resize(&mut self, _width: u32, _height: u32, _dpi: u32) -> windows::core::Result<()> {
+            Ok(())
+        }
+
+        fn render(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+
+        fn update_image(&mut self, image: image::RgbaImage) -> windows::core::Result<()> {
+            self.painted.borrow_mut().push(image.dimensions());
+            Ok(())
+        }
+
+        fn size(&self) -> (u32, u32) {
+            (0, 0)
+        }
+
+        fn dpi(&self) -> u32 {
+            96
+        }
+    }
+
     fn app_window() -> AppWindow {
         AppWindow {
             renderer: None,
@@ -657,6 +917,9 @@ mod tests {
             navigate_direction_callback: None,
             gallery_thumbnails: HashMap::new(),
             previews: HashMap::new(),
+            center_image_path: None,
+            pending_complete: None,
+            complete_cache: HashMap::new(),
             gallery_current: None,
             gallery_order: Vec::new(),
             gallery_height_px: WindowConfig::default().gallery_height_px,
@@ -710,9 +973,10 @@ mod tests {
             .map(PathBuf::from)
             .collect();
         for path in &paths {
-            state
-                .gallery_thumbnails
-                .insert(path.clone(), image::RgbaImage::new(1, 1));
+            state.gallery_thumbnails.insert(
+                path.clone(),
+                std::sync::Arc::new(image::RgbaImage::new(1, 1)),
+            );
         }
         state.gallery_order = vec![paths[2].clone(), paths[1].clone(), paths[0].clone()];
 
@@ -744,9 +1008,10 @@ mod tests {
             .map(PathBuf::from)
             .collect();
         for path in &paths {
-            state
-                .gallery_thumbnails
-                .insert(path.clone(), image::RgbaImage::new(1, 1));
+            state.gallery_thumbnails.insert(
+                path.clone(),
+                std::sync::Arc::new(image::RgbaImage::new(1, 1)),
+            );
         }
         // Orden del FolderListing (no alfabético): c, b, a.
         state.gallery_order = vec![paths[2].clone(), paths[1].clone(), paths[0].clone()];
@@ -809,6 +1074,231 @@ mod tests {
 
         assert!(state.previews.contains_key(&current));
         assert!(state.accepts_image(&current));
+    }
+
+    #[test]
+    fn gallery_current_paints_the_memory_preview_before_any_load() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        let neighbor = PathBuf::from("a.jpg");
+        state.set_gallery_current(current.clone());
+
+        // Precarga de la vecina: se guarda, pero el centro sigue sin imagen.
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(2, 2),
+            neighbor.clone(),
+        ));
+        assert_eq!(state.center_image_path, None);
+
+        // Al navegar a ella, la preview en memoria se pinta al instante.
+        state.handle_load_message(LoadMessage::GalleryCurrent(neighbor.clone()));
+        assert_eq!(state.center_image_path, Some(neighbor));
+    }
+
+    #[test]
+    fn set_gallery_current_paints_cached_memory_preview_on_gallery_click() {
+        let mut state = app_window();
+        let clicked = PathBuf::from("c.jpg");
+        state
+            .previews
+            .insert(clicked.clone(), image::RgbaImage::new(2, 2));
+
+        state.set_gallery_current(clicked.clone());
+
+        assert_eq!(state.center_image_path, Some(clicked));
+    }
+
+    #[test]
+    fn preview_cache_evicts_farthest_from_current_beyond_the_limit() {
+        let mut state = app_window();
+        let paths: Vec<PathBuf> = (0..101)
+            .map(|i| PathBuf::from(format!("{i}.jpg")))
+            .collect();
+        state.gallery_order = paths.clone();
+        state.set_gallery_current(paths[50].clone());
+
+        for path in &paths {
+            state.handle_load_message(LoadMessage::Scaled(
+                image::RgbaImage::new(1, 1),
+                path.clone(),
+            ));
+        }
+
+        assert_eq!(state.previews.len(), 100);
+        assert!(state.previews.contains_key(&paths[50]));
+        assert!(
+            !state.previews.contains_key(&paths[0]) || !state.previews.contains_key(&paths[100]),
+            "debe desalojar una de las más alejadas"
+        );
+    }
+
+    #[test]
+    fn accepted_complete_preserves_a_preview_derived_from_the_full_image() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+        assert!(!state.previews.contains_key(&current));
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(600, 400),
+            current.clone(),
+        ));
+
+        // Sin Scaled previa, la preview se deriva de la completa antes de
+        // que el bitmap quede sustituible en el renderer.
+        let preserved = state.previews.get(&current).expect("preview preservada");
+        assert_eq!(preserved.dimensions(), (512, 341));
+    }
+
+    #[test]
+    fn accepted_complete_keeps_the_existing_scaled_preview() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+        state
+            .previews
+            .insert(current.clone(), image::RgbaImage::new(800, 600));
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(600, 400),
+            current.clone(),
+        ));
+
+        // La escalada ya guardada (resolución de la zona de imagen) no se
+        // degrada a la derivada.
+        assert_eq!(
+            state.previews.get(&current).unwrap().dimensions(),
+            (800, 600)
+        );
+    }
+
+    #[test]
+    fn accepted_complete_is_deferred_when_a_scaled_preview_is_already_shown() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(800, 600),
+            current.clone(),
+        ));
+        assert_eq!(state.center_image_path, Some(current.clone()));
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(600, 400),
+            current.clone(),
+        ));
+
+        // La completa espera en memoria sin sustituir el bitmap: la
+        // preview a tamaño de pantalla ya se ve; la completa solo se
+        // pinta si el usuario hace zoom.
+        let (pending, pending_path) = state.pending_complete.clone().expect("pendiente");
+        assert_eq!(pending_path, current);
+        assert_eq!(pending.dimensions(), (600, 400));
+
+        state.zoom_in().unwrap();
+        assert!(state.pending_complete.is_none());
+        assert_eq!(state.center_image_path, Some(current));
+    }
+
+    #[test]
+    fn complete_paints_immediately_when_no_scaled_preview_is_shown() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(600, 400),
+            current.clone(),
+        ));
+
+        assert!(state.pending_complete.is_none());
+        assert_eq!(state.center_image_path, Some(current));
+    }
+
+    #[test]
+    fn smaller_scaled_does_not_downgrade_the_shown_preview() {
+        let mut state = app_window();
+        let current = PathBuf::from("b.jpg");
+        state.set_gallery_current(current.clone());
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(800, 600),
+            current.clone(),
+        ));
+
+        state.handle_load_message(LoadMessage::Scaled(
+            image::RgbaImage::new(100, 75),
+            current.clone(),
+        ));
+
+        assert_eq!(
+            state.previews.get(&current).unwrap().dimensions(),
+            (800, 600)
+        );
+    }
+
+    #[test]
+    fn complete_in_memory_paints_before_the_memory_preview() {
+        let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut state = app_window();
+        state.renderer = Some(Box::new(RecordingRenderer {
+            painted: painted.clone(),
+        }));
+        let current = PathBuf::from("b.jpg");
+        state
+            .previews
+            .insert(current.clone(), image::RgbaImage::new(100, 75));
+        state.complete_cache.insert(
+            current.clone(),
+            std::sync::Arc::new(image::RgbaImage::new(600, 400)),
+        );
+
+        state.set_gallery_current(current);
+
+        // Paso 1 de la preferencia: la completa en RAM, no la preview.
+        assert_eq!(*painted.borrow(), vec![(600, 400)]);
+    }
+
+    #[test]
+    fn neighbor_complete_is_cached_without_painting_the_center() {
+        let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut state = app_window();
+        state.renderer = Some(Box::new(RecordingRenderer {
+            painted: painted.clone(),
+        }));
+        let current = PathBuf::from("a.jpg");
+        let neighbor = PathBuf::from("b.jpg");
+        state.set_gallery_current(current);
+
+        state.handle_load_message(LoadMessage::Complete(
+            image::RgbaImage::new(600, 400),
+            neighbor.clone(),
+        ));
+
+        assert!(state.complete_cache.contains_key(&neighbor));
+        assert!(painted.borrow().is_empty());
+        assert_ne!(state.center_image_path, Some(neighbor));
+    }
+
+    #[test]
+    fn complete_cache_evicts_farthest_beyond_count_limit() {
+        let mut state = app_window();
+        let paths: Vec<PathBuf> = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        state.gallery_order = paths.clone();
+        state.set_gallery_current(paths[1].clone());
+
+        for path in &paths {
+            state.handle_load_message(LoadMessage::Complete(
+                image::RgbaImage::new(10, 10),
+                path.clone(),
+            ));
+        }
+
+        assert_eq!(state.complete_cache.len(), COMPLETE_CACHE_MAX_COUNT);
+        assert!(state.complete_cache.contains_key(&paths[1]));
+        assert!(!state.complete_cache.contains_key(&paths[3]));
     }
 
     #[test]

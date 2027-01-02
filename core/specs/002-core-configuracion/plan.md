@@ -5,27 +5,29 @@
 
 ## Módulos afectados / nuevos
 
-- `src/cli/mod.rs` — parseo de `--config`, `--lang`, `--log`, `--storage`,
-  `--backend`, `--force-software`, `--background`, `--help` y el argumento
-  posicional de imagen (RF-1 a RF-10, RF-56, RF-58).
+- `src/cli/mod.rs` — parseo de `--config`, `--lang`, `--log`, `--backend`,
+  `--background`, `--help` y el argumento posicional de imagen; el storage
+  deriva de la carpeta de configuración (RF-1 a RF-10, RF-56, RF-58).
 - `src/app/app_config.rs` — carga de `config.json`, precedencia de valores
   (CLI > archivo > defecto), resolución de idioma (CLI > config > sistema >
   inglés), tolerancia a valores inválidos (RF-1 a RF-4, RF-11 a RF-13).
 - `src/app/resource_manager.rs` — mensajes de usuario por clave en español
   e inglés, fallback a inglés y a la propia clave (RF-15 a RF-18).
-- `src/app/background_loader.rs` — verificación proactiva de preview
-  cacheada, manejo de fallos de escritura en caché, precarga de vecinas,
-  flujo de primer pintado desde caché (RF-23 a RF-28, RF-34, RF-35).
+- `src/app/background_loader.rs` — preview persistida, miniatura cacheada
+  de Windows y carga completa original en segundo plano; logging y fallos de
+  caché (RF-23 a RF-28, RF-34, RF-35).
 - `src/app/viewer.rs` — navegación siguiente/anterior, galería de
-  miniaturas, zoom, orden del Explorador, detención en extremos (RF-29 a
-  RF-36, RF-49 a RF-55).
+  miniaturas, precarga de previews y estado de navegación (RF-29 a RF-36,
+  RF-49 a RF-51).
+- `src/window/win32.rs` — selección de completa/preview residente, gestión
+  de la caché de completas y comunicación con el renderer.
 - `src/storage/file_system.rs` — log diario `AAAAMMDD.log`, ruta de
   almacenamiento, lectura/escritura de caché (RF-19 a RF-22, RF-28).
 - `src/database/mod.rs` y `src/database/sqlite.rs` — identidad de carpeta
   separada de sus archivos, actualización de ruta al mover/renombrar,
   sección `[One1mage]` en `desktop.ini` (RF-46 a RF-48).
-- `src/files.rs` — lectura de `.picasa.ini` y `1mage.xml` por carpeta,
-  precedencia de `1mage.xml` sobre `.picasa.ini` (RF-37 a RF-41).
+- `src/files.rs` — lectura de `.picasa.ini` y `desktop.ini`; lectura,
+  precedencia y escritura de `1mage.xml` siguen pendientes (RF-37 a RF-43).
 - `src/shell/explorer.rs` — orden de la vista abierta del Explorador para
   la navegación (RF-30).
 - `src/window/` — controles de navegación, galería y zoom especificados
@@ -64,6 +66,18 @@ Migración de esquema v3 → v4:
 - **Preview en PBGRA8 crudo** (reutilizando la decisión de la spec 001):
   envolver el buffer crudo cuesta ~1 ms frente a 7–12 ms de PNG/JPEG.
 - **Miniatura de 64×64 solo desde la caché de Windows** (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`): no se pide generación, si no está se continúa sin ella (RF-24, RF-31).
+- **Orden de origen al navegar**: completa residente en RAM, preview residente
+  en RAM, preview persistida asociada a candidata por hash parcial, miniatura
+  cacheada de Windows y, por último, original. La preview persistida puede
+  pintarse provisionalmente: el hash completo se verifica después y un
+  mismatch debe reemplazarla. La miniatura de Windows se solicita a 1024 px
+  y se escala al tamaño de preview; la completa se mantiene a resolución
+  original y Direct2D la ajusta al zoom vigente.
+- **Caché de completas residente**: objetivo máximo de 5 imágenes en RAM,
+  priorizando la actual y sus vecinas inmediatas; los espacios restantes se
+  reservan para imágenes vistas recientemente. La caché persistente en disco
+  sigue sin límite ni limpieza automática (RF-27). La implementación actual
+  aún limita la caché residente a 3 imágenes y 256 MiB.
 - **Identidad de carpeta separada de sus archivos** en vez de clave por
   ruta: renombrar o mover la carpeta actualiza una única ruta registrada
   (RF-47).
@@ -86,6 +100,9 @@ Migración de esquema v3 → v4:
   manejo de fallo de escritura.
 - Integración de `background_loader`: preview cacheada corrupta se
   regenera, fallo de escritura no bloquea, precarga de vecinas.
+- Integración de `window`: comprobar precedencia completa RAM > preview RAM >
+  preview persistida > miniatura Windows > original, dimensiones originales
+  de la completa y retención/evicción de un máximo de 5 completas.
 - Integración de `viewer`: navegación next/previous con orden del
   Explorador, detención en extremos, galería de miniaturas, zoom.
 - Integración de `files`: lectura de `.picasa.ini` y `1mage.xml`,

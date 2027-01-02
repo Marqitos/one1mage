@@ -55,7 +55,7 @@ impl WindowsThumbnail {
 }
 
 /// Ask Windows for its cached thumbnail of `path` at the requested
-/// square size (64 for gallery boxes, 256 for a transient first paint)
+/// square size (64 for gallery boxes, 1024 for a transient first paint)
 /// without asking it to generate one
 /// (`SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY`).
 /// Returns `None` quickly when Windows has no cached thumbnail.

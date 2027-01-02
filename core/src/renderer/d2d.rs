@@ -6,6 +6,7 @@
 use image::RgbaImage;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
+use std::sync::Arc;
 use windows::{
     Win32::{
         Foundation::{BOOL, HWND},
@@ -107,7 +108,7 @@ pub struct Direct2DRenderer {
     status: WindowStatus,
     text_format: IDWriteTextFormat,
     /// Gallery thumbnails: (path, image) pairs for rendering in the bottom strip.
-    gallery_thumbnails: Vec<(PathBuf, RgbaImage)>,
+    gallery_thumbnails: Vec<(PathBuf, Arc<RgbaImage>)>,
     /// Path of the currently displayed image (for highlighting in the gallery).
     gallery_current: Option<PathBuf>,
     /// Zoom and pan state.
@@ -520,7 +521,7 @@ impl Direct2DRenderer {
     /// Set gallery thumbnails for rendering in the bottom strip.
     pub fn set_gallery_thumbnails(
         &mut self,
-        thumbnails: &[(PathBuf, RgbaImage)],
+        thumbnails: &[(PathBuf, Arc<RgbaImage>)],
         current: Option<&PathBuf>,
     ) -> windows::core::Result<()> {
         self.gallery_thumbnails = thumbnails.to_vec();
@@ -668,7 +669,7 @@ impl super::Renderer for Direct2DRenderer {
 
     fn set_gallery_thumbnails(
         &mut self,
-        thumbnails: &[(PathBuf, RgbaImage)],
+        thumbnails: &[(PathBuf, Arc<RgbaImage>)],
         current: Option<&PathBuf>,
     ) -> windows::core::Result<()> {
         Direct2DRenderer::set_gallery_thumbnails(self, thumbnails, current)
@@ -917,7 +918,7 @@ fn draw_gallery_strip(
     height_dip: f32,
     background_brush: &ID2D1SolidColorBrush,
     foreground_brush: &ID2D1SolidColorBrush,
-    thumbnails: &[(PathBuf, RgbaImage)],
+    thumbnails: &[(PathBuf, Arc<RgbaImage>)],
     current: Option<&PathBuf>,
 ) {
     if thumbnails.is_empty() {

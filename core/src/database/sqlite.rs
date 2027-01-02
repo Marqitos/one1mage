@@ -72,7 +72,9 @@ impl SqliteImageDatabase {
     /// Enables foreign key constraints.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
-        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Las precargas abren conexiones concurrentes: esperar ante un
+        // bloqueo de escritura en vez de fallar con SQLITE_BUSY.
+        connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         let mut schema_version: i64 =
             connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if !(0..=CURRENT_SCHEMA_VERSION).contains(&schema_version) {
